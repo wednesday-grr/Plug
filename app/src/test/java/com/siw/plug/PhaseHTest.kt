@@ -55,7 +55,7 @@ class PhaseHTest {
 
     @Test
     fun stemStatusMapsToDisplayAvailability() {
-        val entry = StemEntry(StemKey("t", "h", "m", "v"), File("x"), 1, 44100, 2, "a", "b", 1, 1, 1)
+        val entry = StemEntry(StemKey("t", "h", "m", "v"), File("x"), 1, 44100, 2, List(4) { "a" }, 1, 1, 1)
         assertEquals(StemAvailability.READY, StemAvailability.of(StemStatus.Ready(entry)))
         assertEquals(StemAvailability.PROCESSING, StemAvailability.of(StemStatus.Queued))
         assertEquals(StemAvailability.PROCESSING, StemAvailability.of(StemStatus.Processing(10)))

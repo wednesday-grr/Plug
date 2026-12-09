@@ -1610,8 +1610,8 @@ supporting local search. This string is displayed in the search bar when using G
     <string name="settings_stem_transitions_warning">AI Stem Transitions now works with every transition style. Effects such as Echo Out, Reverb Tail, Filter Sweep or Bass-Swap are applied to the separated vocal and instrumental stems (choose them in AutoMix settings), Vinyl Brake slows the outgoing stems together, and Loop follows the looping deck. Bass Boost and AGC still run on the main decks only, and a -3.5 dB headroom trim keeps the summed stems from clipping. Your saved settings are never changed.</string>
     <string name="settings_stem_conflict_dialog_title">Stem transitions and effects</string>
     <string name="settings_stem_model">Stem separation model</string>
-    <string name="settings_stem_model_missing">Spleeter 2-stem is not installed. Tap to download %1$s over the network (MIT upstream; SHA-256 verified).</string>
-    <string name="settings_stem_model_installed">Spleeter 2-stem installed (%1$s). Tap to remove.</string>
+    <string name="settings_stem_model_missing">HTDemucs 4-stem model is not installed. Tap to download %1$s over the network (MIT; SHA-256 verified).</string>
+    <string name="settings_stem_model_installed">HTDemucs 4-stem installed (%1$s). Tap to remove.</string>
     <string name="settings_stem_model_downloading">Downloading… %1$d%%</string>
     <string name="settings_stem_model_verifying">Verifying download…</string>
     <string name="settings_stem_model_failed">Download or verification failed: %1$s</string>

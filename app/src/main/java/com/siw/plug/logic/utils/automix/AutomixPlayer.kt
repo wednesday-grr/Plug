@@ -688,6 +688,8 @@ class AutomixPlayer private constructor(
         ) return
         cancelTransition()
         nextItem = mediaItem
+        // Start separating as soon as the track is queued so HTDemucs finishes well before the transition window.
+        requestStems()
     }
 
     private fun queueSnapshot(): QueueSnapshot {

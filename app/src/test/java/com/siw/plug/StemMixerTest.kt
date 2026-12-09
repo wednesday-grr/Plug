@@ -123,8 +123,8 @@ class StemMixerTest {
         val dir = java.nio.file.Files.createTempDirectory("sp").toFile()
         try {
             val pcm = ByteArray(44100 * 4) { 0x10 }
-            for (n in listOf("vocals.pcm16", "accompaniment.pcm16")) File(dir, n).writeBytes(pcm)
-            val a = StemEntry(StemKey("t", "c", "m", "1"), dir, 44100L, 44100, 2, "", "", 0L, 0L, 0L)
+            for (n in listOf("vocals.pcm16", "drums.pcm16", "bass.pcm16", "other.pcm16")) File(dir, n).writeBytes(pcm)
+            val a = StemEntry(StemKey("t", "c", "m", "1"), dir, 44100L, 44100, 2, List(4) { "" }, 0L, 0L, 0L)
             val total = java.util.concurrent.atomic.AtomicLong()
             val done = java.util.concurrent.CountDownLatch(1)
             val out = object : StemAudioOutput {

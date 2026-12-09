@@ -22,39 +22,34 @@ data class StemModelSpec(
     val totalBytes: Long get() = files.sumOf { it.sizeBytes }
 
     companion object {
-        private const val HF_REVISION = "7001ba316a615cacddb3f9ef3ec416661a277e26"
-        private const val HF_BASE = "https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems/resolve/$HF_REVISION/"
+        private const val HF_REVISION = "d54ed9eb60e258ea82131c6ee14578628816456a"
+        private const val HF_BASE = "https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/$HF_REVISION/"
 
-        const val VOCALS = "vocals.onnx"
-        const val ACCOMPANIMENT = "accompaniment.onnx"
+        const val MODEL_FILE = "htdemucs.onnx"
 
         /**
-         * Deezer Spleeter 2-stems (MIT, https://github.com/deezer/spleeter/blob/master/LICENSE), converted to
-         * fp32 ONNX by k2-fsa/sherpa-onnx (Apache-2.0; scripts/spleeter/export_onnx.py). The conversion repo
-         * on Hugging Face carries no licence metadata of its own, so the MIT licence of the upstream weights
-         * is the governing one.
+         * HTDemucs 4-stem (drums, bass, other, vocals), fp32 ONNX export published by StemSplit.io under the MIT
+         * licence (Meta/Facebook Research Demucs weights are MIT as well). Input `mix` [1,2,343980], output
+         * `stems` [1,4,2,343980] at 44.1 kHz.
          */
-        val SPLEETER_2STEMS_FP32 = StemModelSpec(
-            id = "spleeter-2stems",
-            version = "sherpa-onnx-fp32-$HF_REVISION",
-            license = "MIT (Deezer Spleeter); conversion scripts Apache-2.0 (k2-fsa/sherpa-onnx)",
-            provenance = "huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems@$HF_REVISION",
+        val HTDEMUCS_4STEMS_FP32 = StemModelSpec(
+            id = "htdemucs-4stems",
+            version = "fp32-$HF_REVISION",
+            license = "MIT (Meta Demucs weights; StemSplit.io ONNX export)",
+            provenance = "huggingface.co/StemSplitio/htdemucs-onnx@$HF_REVISION",
             files = listOf(
-                StemModelFile(VOCALS, HF_BASE + VOCALS, 39_318_336L,
-                    "bdc16ab6bf6117ddd4842c19e80e40e2be188fc555295064d424616b0224ac97"),
-                StemModelFile(ACCOMPANIMENT, HF_BASE + ACCOMPANIMENT, 39_318_343L,
-                    "671ace17acd3720674a2bc14de32ac6292453dec20d9eb0ba4255d4ad8e3d8c0"),
+                StemModelFile(MODEL_FILE, HF_BASE + MODEL_FILE, 316_446_953L,
+                    "68d0bf16428ef66e692cdff8a9ccf28f1ef3f69440d57e58605a4cc55fcc5e74"),
             ),
         )
     }
 }
-
 class StemModelIntegrityException(message: String) : Exception(message)
 
 /** Stores model files under [dir]. Downloads are staged as `.part` files and published only after hash verification. */
 class StemModelStore(
     private val dir: File,
-    val spec: StemModelSpec = StemModelSpec.SPLEETER_2STEMS_FP32,
+    val spec: StemModelSpec = StemModelSpec.HTDEMUCS_4STEMS_FP32,
     private val open: (String) -> InputStream = ::openHttps,
 ) {
     fun file(name: String) = File(dir, name)

@@ -23,18 +23,25 @@ data class StemEntry(
     val frames: Long,
     val sampleRate: Int,
     val channels: Int,
-    val vocalsSha256: String,
-    val accompanimentSha256: String,
+    /** SHA-256 of each stem file, in [STEMS] order (vocals, drums, bass, other). */
+    val sha256: List<String>,
     val bytes: Long,
     val createdAtMs: Long,
     val lastAccessMs: Long,
 ) {
-    val vocals: File get() = File(dir, VOCALS_FILE)
-    val accompaniment: File get() = File(dir, ACCOMPANIMENT_FILE)
+    val vocals: File get() = File(dir, fileName(VOCALS))
+    val drums: File get() = File(dir, fileName(DRUMS))
+    val bass: File get() = File(dir, fileName(BASS))
+    val other: File get() = File(dir, fileName(OTHER))
+    val files: List<File> get() = STEMS.map { File(dir, fileName(it)) }
 
     companion object {
-        const val VOCALS_FILE = "vocals.pcm16"
-        const val ACCOMPANIMENT_FILE = "accompaniment.pcm16"
+        const val VOCALS = "vocals"
+        const val DRUMS = "drums"
+        const val BASS = "bass"
+        const val OTHER = "other"
+        val STEMS = listOf(VOCALS, DRUMS, BASS, OTHER)
+        fun fileName(stem: String) = "$stem.pcm16"
     }
 }
 
@@ -95,9 +102,8 @@ class StemCache(
 
     /** Full checksum verification; call before trusting a cached entry for playback. */
     fun verify(entry: StemEntry): Boolean =
-        entry.vocals.isFile && entry.accompaniment.isFile &&
-            sha256Hex(entry.vocals) == entry.vocalsSha256 &&
-            sha256Hex(entry.accompaniment) == entry.accompanimentSha256
+        entry.sha256.size == StemEntry.STEMS.size &&
+            entry.files.withIndex().all { (i, f) -> f.isFile && sha256Hex(f) == entry.sha256[i] }
 
     @Synchronized
     fun pin(key: StemKey) { pins[key.id] = (pins[key.id] ?: 0) + 1 }
@@ -121,34 +127,34 @@ class StemCache(
     fun beginWrite(key: StemKey): Writer = Writer(key, File(root, STAGING_PREFIX + key.id + "-" + System.nanoTime()))
 
     inner class Writer internal constructor(private val key: StemKey, private val staging: File) : StemSink {
-        private val vocalsOut: BufferedOutputStream
-        private val accOut: BufferedOutputStream
-        private val vocalsDigest = MessageDigest.getInstance("SHA-256")
-        private val accDigest = MessageDigest.getInstance("SHA-256")
+        private val outs: List<BufferedOutputStream>
+        private val digests = List(StemEntry.STEMS.size) { MessageDigest.getInstance("SHA-256") }
         private var frames = 0L
         private var closed = false
 
         init {
             check(staging.mkdirs()) { "Cannot create staging directory" }
-            vocalsOut = BufferedOutputStream(FileOutputStream(File(staging, StemEntry.VOCALS_FILE)), 64 * 1024)
-            accOut = BufferedOutputStream(FileOutputStream(File(staging, StemEntry.ACCOMPANIMENT_FILE)), 64 * 1024)
+            outs = StemEntry.STEMS.map { BufferedOutputStream(FileOutputStream(File(staging, StemEntry.fileName(it))), 64 * 1024) }
         }
 
-        override fun write(vocalsL: FloatArray, vocalsR: FloatArray, accL: FloatArray, accR: FloatArray, count: Int) {
-            writePcm(vocalsOut, vocalsDigest, vocalsL, vocalsR, count)
-            writePcm(accOut, accDigest, accL, accR, count)
+        private var scratch = ByteArray(0)
+
+        override fun write(stems: Array<StemChannels>, count: Int) {
+            require(stems.size == StemEntry.STEMS.size) { "Expected ${StemEntry.STEMS.size} stems" }
+            for (s in stems.indices) writePcm(outs[s], digests[s], stems[s].left, stems[s].right, count)
             frames += count
         }
 
         private fun writePcm(out: BufferedOutputStream, digest: MessageDigest, l: FloatArray, r: FloatArray, count: Int) {
-            val bytes = ByteArray(count * 4)
+            if (scratch.size < count * 4) scratch = ByteArray(count * 4)
+            val bytes = scratch
             for (i in 0 until count) {
                 val a = pcm16(l[i]); val b = pcm16(r[i])
                 bytes[i * 4] = a.toByte(); bytes[i * 4 + 1] = (a shr 8).toByte()
                 bytes[i * 4 + 2] = b.toByte(); bytes[i * 4 + 3] = (b shr 8).toByte()
             }
-            out.write(bytes)
-            digest.update(bytes)
+            out.write(bytes, 0, count * 4)
+            digest.update(bytes, 0, count * 4)
         }
 
         private fun pcm16(x: Float): Int = (x * 32767f).toInt().coerceIn(-32768, 32767)
@@ -157,13 +163,13 @@ class StemCache(
         fun commit(): StemEntry {
             check(!closed) { "Writer already closed" }
             closed = true
-            vocalsOut.close(); accOut.close()
+            outs.forEach { it.close() }
             val now = clock()
             val dir = File(root, key.id)
             val entry = StemEntry(
-                key = key, dir = dir, frames = frames, sampleRate = SpleeterDsp.SAMPLE_RATE, channels = 2,
-                vocalsSha256 = vocalsDigest.digest().toHex(), accompanimentSha256 = accDigest.digest().toHex(),
-                bytes = frames * 4 * 2, createdAtMs = now, lastAccessMs = now,
+                key = key, dir = dir, frames = frames, sampleRate = StemMath.SAMPLE_RATE, channels = 2,
+                sha256 = digests.map { it.digest().toHex() },
+                bytes = frames * 4 * StemEntry.STEMS.size, createdAtMs = now, lastAccessMs = now,
             )
             synchronized(this@StemCache) {
                 dir.deleteRecursively()
@@ -177,8 +183,7 @@ class StemCache(
         fun abort() {
             if (closed) return
             closed = true
-            runCatching { vocalsOut.close() }
-            runCatching { accOut.close() }
+            outs.forEach { runCatching { it.close() } }
             staging.deleteRecursively()
         }
     }
@@ -205,8 +210,8 @@ class StemCache(
         p["frames"] = entry.frames.toString()
         p["sampleRate"] = entry.sampleRate.toString()
         p["channels"] = entry.channels.toString()
-        p["vocalsSha256"] = entry.vocalsSha256
-        p["accompanimentSha256"] = entry.accompanimentSha256
+
+        StemEntry.STEMS.forEachIndexed { i, s -> p["sha256.$s"] = entry.sha256[i] }
         p["bytes"] = entry.bytes.toString()
         p["createdAtMs"] = entry.createdAtMs.toString()
         p["lastAccessMs"] = entry.lastAccessMs.toString()
@@ -225,11 +230,11 @@ class StemCache(
         val frames = p.getProperty("frames").toLong()
         val entry = StemEntry(
             key, dir, frames, p.getProperty("sampleRate").toInt(), p.getProperty("channels").toInt(),
-            p.getProperty("vocalsSha256"), p.getProperty("accompanimentSha256"),
+            StemEntry.STEMS.map { p.getProperty("sha256.$it") },
             p.getProperty("bytes").toLong(), p.getProperty("createdAtMs").toLong(), p.getProperty("lastAccessMs").toLong(),
         )
         val expected = frames * 4
-        if (entry.vocals.length() != expected || entry.accompaniment.length() != expected) return null
+        if (entry.files.any { it.length() != expected }) return null
         entry
     }.getOrNull()
 
@@ -237,6 +242,6 @@ class StemCache(
         /** In-flight write directories; display/cleanup code outside the cache must leave these alone. */
         const val STAGING_PREFIX = "tmp-"
         private const val META_FILE = "meta.properties"
-        private const val SCHEMA = 1
+        private const val SCHEMA = 2
     }
 }

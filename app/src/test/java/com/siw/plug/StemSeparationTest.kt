@@ -1,7 +1,10 @@
 package com.siw.plug
 
-import com.siw.plug.logic.utils.automix.stems.SpectrogramModel
-import com.siw.plug.logic.utils.automix.stems.SpleeterDsp
+import com.siw.plug.logic.utils.automix.stems.HtdemucsSeparator
+import com.siw.plug.logic.utils.automix.stems.StemChannels
+import com.siw.plug.logic.utils.automix.stems.StemEntry
+import com.siw.plug.logic.utils.automix.stems.StemMath
+import com.siw.plug.logic.utils.automix.stems.StemSeparationModel
 import com.siw.plug.logic.utils.automix.stems.StemFailure
 import com.siw.plug.logic.utils.automix.stems.StemCache
 import com.siw.plug.logic.utils.automix.stems.StemKey
@@ -10,7 +13,6 @@ import com.siw.plug.logic.utils.automix.stems.StemModelIntegrityException
 import com.siw.plug.logic.utils.automix.stems.StemModelSpec
 import com.siw.plug.logic.utils.automix.stems.StemModelStore
 import com.siw.plug.logic.utils.automix.stems.StemSeparationManager
-import com.siw.plug.logic.utils.automix.stems.StemSeparator
 import com.siw.plug.logic.utils.automix.stems.StemSink
 import com.siw.plug.logic.utils.automix.stems.StemStatus
 import com.siw.plug.logic.utils.automix.stems.StereoFrameQueue
@@ -48,7 +50,7 @@ class StemSeparationTest {
     @After fun cleanup() { tmp.deleteRecursively() }
 
     private fun tone(hz: Double, frames: Int, amp: Double = 0.4) =
-        FloatArray(frames) { (amp * sin(2 * PI * hz * it / SpleeterDsp.SAMPLE_RATE)).toFloat() }
+        FloatArray(frames) { (amp * sin(2 * PI * hz * it / StemMath.SAMPLE_RATE)).toFloat() }
 
     private class ArraySource(val l: FloatArray, val r: FloatArray, val chunk: Int = 70_001) : StereoPcmSource {
         var pos = 0
@@ -61,24 +63,29 @@ class StemSeparationTest {
         }
     }
 
+    /** Collects the four stems in sink order: vocals, drums, bass, other. */
     private class CollectSink(total: Int) : StemSink {
-        val vl = FloatArray(total); val vr = FloatArray(total); val al = FloatArray(total); val ar = FloatArray(total)
+        val l = Array(4) { FloatArray(total) }
+        val r = Array(4) { FloatArray(total) }
         var n = 0
-        override fun write(vocalsL: FloatArray, vocalsR: FloatArray, accL: FloatArray, accR: FloatArray, count: Int) {
-            System.arraycopy(vocalsL, 0, vl, n, count); System.arraycopy(vocalsR, 0, vr, n, count)
-            System.arraycopy(accL, 0, al, n, count); System.arraycopy(accR, 0, ar, n, count)
+        var writes = 0
+        override fun write(stems: Array<StemChannels>, count: Int) {
+            for (s in 0 until 4) {
+                System.arraycopy(stems[s].left, 0, l[s], n, count); System.arraycopy(stems[s].right, 0, r[s], n, count)
+            }
             n += count
+            writes++
         }
     }
 
-    /** Routes bins below [splitBin] to "vocals" and the rest to "accompaniment": a genuine spectral partition. */
-    private class SplitModel(val splitBin: Int) : SpectrogramModel {
-        override fun infer(magnitudes: FloatArray): Pair<FloatArray, FloatArray> {
-            val v = FloatArray(magnitudes.size); val a = FloatArray(magnitudes.size)
-            for (i in magnitudes.indices) {
-                if (i % SpleeterDsp.MODEL_BINS < splitBin) v[i] = magnitudes[i] + 1e-3f else a[i] = magnitudes[i] + 1e-3f
+    /** Splits the mix into fixed fractions per stem (model order: drums, bass, other, vocals); the fractions sum to one. */
+    private class FractionModel(val infers: AtomicInteger = AtomicInteger()) : StemSeparationModel {
+        val fractions = floatArrayOf(0.1f, 0.2f, 0.3f, 0.4f)
+        override fun infer(left: FloatArray, right: FloatArray, out: Array<StemChannels>) {
+            infers.incrementAndGet()
+            for (s in out.indices) for (i in left.indices) {
+                out[s].left[i] = left[i] * fractions[s]; out[s].right[i] = right[i] * fractions[s]
             }
-            return v to a
         }
         override fun close() {}
     }
@@ -89,68 +96,54 @@ class StemSeparationTest {
         return sqrt(s / (to - from))
     }
 
-    @Test fun fftMatchesToneAndRoundTrips() {
-        val n = SpleeterDsp.N_FFT
-        val re = FloatArray(n) { cos(2 * PI * 100 * it / n).toFloat() }
-        val im = FloatArray(n)
-        val original = re.copyOf()
-        SpleeterDsp.fft(re, im, false)
-        assertEquals(n / 2.0, re[100].toDouble(), 0.5)
-        assertEquals(0.0, re[50].toDouble(), 0.01)
-        SpleeterDsp.fft(re, im, true)
-        for (i in 0 until n) assertEquals(original[i].toDouble(), re[i].toDouble(), 1e-3)
-    }
-
-    private fun cos(x: Double) = kotlin.math.cos(x)
-
-    @Test fun separationPartitionsSpectrumAndReconstructsAcrossSegments() {
-        val frames = SpleeterDsp.SEGMENT_VALID * 2 + 123_457 // three segments, ragged tail
-        val low = tone(440.0, frames); val high = tone(5000.0, frames, 0.3)
-        val mix = FloatArray(frames) { low[it] + high[it] }
+    @Test fun overlapAddReconstructsMixAcrossWindowsAndRoutesStems() {
+        val stride = HtdemucsSeparator.SEGMENT_FRAMES - HtdemucsSeparator.OVERLAP_FRAMES
+        val frames = stride * 2 + 123_457 // three windows, ragged tail
+        val mix = FloatArray(frames) { (0.4 * sin(2 * PI * 440.0 * it / StemMath.SAMPLE_RATE) + 0.3 * sin(2 * PI * 5000.0 * it / StemMath.SAMPLE_RATE)).toFloat() }
         val sink = CollectSink(frames)
-        val produced = StemSeparator(SplitModel(splitBin = 512)).separate(ArraySource(mix, mix), sink)
+        val model = FractionModel()
+        val produced = HtdemucsSeparator(model).separate(ArraySource(mix, mix), sink)
         assertEquals(frames.toLong(), produced)
         assertEquals(frames, sink.n)
+        assertEquals(3, model.infers.get())
+        val expected = floatArrayOf(0.4f, 0.1f, 0.2f, 0.3f) // sink order: vocals, drums, bass, other
         var maxErr = 0.0
-        // the first/last 64 samples are excluded: the abrupt end of the synthetic tone is band-limited (>11 kHz is dropped by design)
-        for (i in 64 until frames - 64) maxErr = maxOf(maxErr, abs((sink.vl[i] + sink.al[i] - mix[i]).toDouble()))
-        val worst = (64 until frames - 64).maxByOrNull { abs((sink.vl[it] + sink.al[it] - mix[it]).toDouble()) }
-        assertTrue("stems must sum back to the mix, max error $maxErr at $worst of $frames", maxErr < 0.01)
-        assertEquals(sink.vl.size, frames)
+        for (s in 0 until 4) for (i in 0 until frames) maxErr = maxOf(maxErr, abs((sink.l[s][i] - mix[i] * expected[s]).toDouble()))
+        assertTrue("overlap-add must be seamless, max error $maxErr", maxErr < 1e-4)
+        val sum = FloatArray(frames) { i -> sink.l[0][i] + sink.l[1][i] + sink.l[2][i] + sink.l[3][i] }
+        assertEquals(rms(mix, 0, frames), rms(sum, 0, frames), 1e-4)
     }
 
-    @Test fun highBandGoesOnlyToAccompaniment() {
-        val frames = SpleeterDsp.SEGMENT_VALID + 50_000
-        val low = tone(440.0, frames); val high = tone(7000.0, frames, 0.3) // bin ~650
-        val mix = FloatArray(frames) { low[it] + high[it] }
-        val sink = CollectSink(frames)
-        StemSeparator(SplitModel(splitBin = 512)).separate(ArraySource(mix, mix), sink)
-        val mid = frames / 2
-        val vocalsRms = rms(sink.vl, mid, mid + 20_000)
-        val accRms = rms(sink.al, mid, mid + 20_000)
-        assertEquals(0.4 / sqrt(2.0), vocalsRms, 0.01)
-        assertEquals(0.3 / sqrt(2.0), accRms, 0.01)
-        // cross-talk: the vocals stem must not contain the 7 kHz tone's energy
-        val residual = FloatArray(20_000) { sink.vl[mid + it] - low[mid + it] }
-        assertTrue(rms(residual, 0, residual.size) < 0.01)
+    @Test fun shortTrackUsesOneWindowAndEmptyTrackNone() {
+        val mix = FloatArray(50_000) { 0.2f }
+        val sink = CollectSink(mix.size)
+        assertEquals(50_000L, HtdemucsSeparator(FractionModel()).separate(ArraySource(mix, mix), sink))
+        assertEquals(1, sink.writes)
+        val empty = FloatArray(0)
+        assertEquals(0L, HtdemucsSeparator(FractionModel()).separate(ArraySource(empty, empty), CollectSink(1)))
     }
 
-    @Test fun cancellationStopsBetweenSegments() {
-        val frames = SpleeterDsp.SEGMENT_VALID * 3
-        val mix = tone(300.0, frames)
-        val inferences = AtomicInteger()
-        val model = object : SpectrogramModel {
-            override fun infer(magnitudes: FloatArray) = SplitModel(512).infer(magnitudes).also { inferences.incrementAndGet() }
-            override fun close() {}
+    @Test fun exactWindowMultipleDoesNotDropOrDuplicateFrames() {
+        val stride = HtdemucsSeparator.SEGMENT_FRAMES - HtdemucsSeparator.OVERLAP_FRAMES
+        for (frames in intArrayOf(HtdemucsSeparator.SEGMENT_FRAMES, stride, stride + HtdemucsSeparator.OVERLAP_FRAMES + 1)) {
+            val mix = FloatArray(frames) { 0.25f }
+            val sink = CollectSink(frames)
+            assertEquals(frames.toLong(), HtdemucsSeparator(FractionModel()).separate(ArraySource(mix, mix), sink))
+            for (i in 0 until frames step 997) assertEquals(0.025f, sink.l[1][i], 1e-4f)
         }
+    }
+
+    @Test fun cancellationStopsBetweenWindows() {
+        val frames = (HtdemucsSeparator.SEGMENT_FRAMES * 2.5).toInt()
+        val mix = tone(300.0, frames)
+        val model = FractionModel()
         try {
-            StemSeparator(model).separate(ArraySource(mix, mix), CollectSink(frames), isCancelled = { inferences.get() >= 1 })
+            HtdemucsSeparator(model).separate(ArraySource(mix, mix), CollectSink(frames), isCancelled = { model.infers.get() >= 1 })
             fail("expected cancellation")
         } catch (_: CancellationException) {
         }
-        assertEquals(1, inferences.get())
+        assertEquals(1, model.infers.get())
     }
-
     @Test fun resamplerPreservesDurationAndPitch() {
         val input = FloatArray(48_000) { (0.4 * sin(2 * PI * 1000.0 * it / 48_000)).toFloat() }
         val queue = StereoFrameQueue()
@@ -169,7 +162,7 @@ class StemSeparationTest {
     private fun writeEntry(cache: StemCache, key: StemKey, frames: Int = 1000): com.siw.plug.logic.utils.automix.stems.StemEntry {
         val w = cache.beginWrite(key)
         val x = FloatArray(frames) { 0.25f }
-        w.write(x, x, x, x, frames)
+        w.write(Array(4) { StemChannels(x, x) }, frames)
         return w.commit()
     }
 
@@ -191,7 +184,7 @@ class StemSeparationTest {
 
     @Test fun cacheEvictsLeastRecentlyUsedAndHonoursPins() {
         var now = 1000L
-        val perEntry = 1000L * 4 * 2
+        val perEntry = 1000L * 4 * 4
         val cache = StemCache(File(tmp, "c"), maxBytes = perEntry * 2 + 10, clock = { now++ })
         writeEntry(cache, key("a")); writeEntry(cache, key("b"))
         cache.lookup(key("a")) // a is now more recent than b
@@ -208,7 +201,7 @@ class StemSeparationTest {
         val root = File(tmp, "c")
         val cache = StemCache(root, maxBytes = 10_000_000)
         val w = cache.beginWrite(key("x"))
-        w.write(FloatArray(10), FloatArray(10), FloatArray(10), FloatArray(10), 10)
+        w.write(Array(4) { StemChannels(FloatArray(10), FloatArray(10)) }, 10)
         // process "dies" here: staging dir remains
         assertTrue(root.listFiles()!!.any { it.name.startsWith("tmp-") })
         val reopened = StemCache(root, maxBytes = 10_000_000)
@@ -244,11 +237,26 @@ class StemSeparationTest {
         assertTrue(File(tmp, "m3").listFiles()!!.isEmpty())
     }
 
-    @Test fun pinnedModelSpecDescribesBothSpleeterFiles() {
-        val spec = StemModelSpec.SPLEETER_2STEMS_FP32
-        assertEquals(2, spec.files.size)
+    @Test fun pinnedModelSpecDescribesTheHtdemucsFile() {
+        val spec = StemModelSpec.HTDEMUCS_4STEMS_FP32
+        assertEquals(1, spec.files.size)
+        assertEquals(316_446_953L, spec.totalBytes)
         assertTrue(spec.files.all { it.url.startsWith("https://") && it.sha256.length == 64 })
+        assertTrue(spec.files.single().url.contains(spec.version.removePrefix("fp32-")))
         assertTrue(spec.license.contains("MIT"))
+    }
+
+    @Test fun cacheStoresFourPcm16StereoStemFilesAndPurgesOldSchema() {
+        val root = File(tmp, "c")
+        val cache = StemCache(root, maxBytes = 10_000_000)
+        val entry = writeEntry(cache, key())
+        assertEquals(listOf("vocals", "drums", "bass", "other"), StemEntry.STEMS)
+        for (f in entry.files) assertEquals(1000L * 4, f.length())
+        assertEquals(1000L * 4 * 4, entry.bytes)
+        val meta = File(entry.dir, "meta.properties")
+        meta.writeText(meta.readText().replace("schema=2", "schema=1"))
+        StemCache(root, maxBytes = 10_000_000)
+        assertTrue(root.listFiles()!!.isEmpty())
     }
 
     private fun manager(
@@ -257,7 +265,7 @@ class StemSeparationTest {
         installed: Boolean = true,
         opens: AtomicInteger = AtomicInteger(),
         frames: Int = 60_000,
-        model: () -> SpectrogramModel = { SplitModel(512) },
+        model: () -> StemSeparationModel = { FractionModel() },
         eligible: Boolean = true,
     ): StemSeparationManager {
         val mix = tone(440.0, frames)
@@ -314,11 +322,10 @@ class StemSeparationTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val cache = StemCache(File(tmp, "c"), 50_000_000)
         val inInference = java.util.concurrent.CountDownLatch(1)
-        val blocking = object : SpectrogramModel {
-            override fun infer(magnitudes: FloatArray): Pair<FloatArray, FloatArray> {
+        val blocking = object : StemSeparationModel {
+            override fun infer(left: FloatArray, right: FloatArray, out: Array<StemChannels>) {
                 inInference.countDown()
                 Thread.sleep(30_000)
-                return magnitudes to magnitudes
             }
             override fun close() {}
         }

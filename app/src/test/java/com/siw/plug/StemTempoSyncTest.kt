@@ -94,16 +94,18 @@ class StemTempoSyncTest {
         try {
             val v = StemPcmReader(sineFile(dir, "v.pcm16", 440.0, 3))
             val a = StemPcmReader(sineFile(dir, "a.pcm16", 440.0, 3))
-            val st = StemTempoStretcher(v, a) { 0.92f }
+            val b = StemPcmReader(sineFile(dir, "b.pcm16", 440.0, 3))
+            val st = StemTempoStretcher(v, a, b) { 0.92f }
             val block = 1024
             val vo = FloatArray(block * 2)
             val ao = FloatArray(block * 2)
+            val bo = FloatArray(block * 2)
             var crossings = 0
             var frames = 0
             var last = 0f
             repeat(60) { n ->
-                st.vocals.read(vo, block); st.accompaniment.read(ao, block)
-                assertTrue(vo.contentEquals(ao))
+                st.vocals.read(vo, block); st.accompaniment.read(ao, block); st.bass.read(bo, block)
+                assertTrue(vo.contentEquals(ao) && vo.contentEquals(bo))
                 if (n >= 4) for (i in 0 until block) {
                     val s = vo[i * 2]
                     if (last < 0f && s >= 0f) crossings++
@@ -114,15 +116,16 @@ class StemTempoSyncTest {
             val hz = crossings * StemMath.SAMPLE_RATE.toDouble() / frames
             assertEquals(440.0, hz, 440.0 * 0.04)
             assertEquals(0.92 * 60 * block, st.inputPosition, 0.01 * 0.92 * 60 * block)
-            v.close(); a.close()
+            v.close(); a.close(); b.close()
         } finally { dir.deleteRecursively() }
     }
 
     @Test fun stemPlayerRendersWithNonUnitIncomingSpeed() {
         val dir = java.nio.file.Files.createTempDirectory("sp2").toFile()
         try {
-            val a = StemEntry(StemKey("t", "c", "m", "1"), dir, 5 * 44100L, 44100, 2, "", "", 0L, 0L, 0L)
-            sineFile(dir, "vocals.pcm16", 330.0, 5); sineFile(dir, "accompaniment.pcm16", 220.0, 5)
+            val a = StemEntry(StemKey("t", "c", "m", "1"), dir, 5 * 44100L, 44100, 2, List(4) { "" }, 0L, 0L, 0L)
+            sineFile(dir, "vocals.pcm16", 330.0, 5); sineFile(dir, "drums.pcm16", 220.0, 5)
+            sineFile(dir, "bass.pcm16", 55.0, 5); sineFile(dir, "other.pcm16", 440.0, 5)
             val total = AtomicLong()
             var peak = 0f
             val done = CountDownLatch(1)

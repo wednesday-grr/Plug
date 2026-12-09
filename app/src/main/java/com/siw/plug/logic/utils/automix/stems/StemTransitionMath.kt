@@ -13,10 +13,18 @@ enum class StemEffect(val id: String) {
     VINYL_BRAKE("vinyl_brake"),
 }
 
-/** Linear gains of the four sources in a stem transition. */
-data class StemGains(val aVocal: Float, val aInstrumental: Float, val bVocal: Float, val bInstrumental: Float) {
+/**
+ * Linear gains of the stem groups in a stem transition. "Instrumental" is the drums + other bed; the bass stem has its
+ * own gain (defaulting to the instrumental's) so a bass swap can be automated independently.
+ */
+data class StemGains(
+    val aVocal: Float, val aInstrumental: Float, val bVocal: Float, val bInstrumental: Float,
+    val aBass: Float = aInstrumental, val bBass: Float = bInstrumental,
+) {
+    /** Number of stem groups (vocal, instrumental incl. bass) per deck that are audible. */
     val activeSources: Int
-        get() = listOf(aVocal, aInstrumental, bVocal, bInstrumental).count { it > ACTIVE_THRESHOLD }
+        get() = (if (aVocal > ACTIVE_THRESHOLD) 1 else 0) + (if (maxOf(aInstrumental, aBass) > ACTIVE_THRESHOLD) 1 else 0) +
+            (if (bVocal > ACTIVE_THRESHOLD) 1 else 0) + (if (maxOf(bInstrumental, bBass) > ACTIVE_THRESHOLD) 1 else 0)
 
     companion object { const val ACTIVE_THRESHOLD = 1e-3f }
 }
@@ -35,8 +43,10 @@ object StemTransitionMath {
     /** Where in the transition the instrumental drop lands. */
     const val DROP_POINT = 0.75f
 
-    /** Level trim (-3.5 dB) applied to the summed stems while per-stem effects run, easing in over the edge ramps. */
-    const val HEADROOM_TRIM = 0.66834f
+    /** Level trim (-4.5 dB) applied to the summed stems for the whole transition, easing in over the edge ramps. */
+    const val HEADROOM_TRIM = 0.60f
+    /** Smallest bass-swap crossover width as a fraction of the transition. */
+    const val BASS_SWAP_MIN_WIDTH = 0.03f
     const val DEFAULT_BRAKE_START = 0.8f
     const val BRAKE_MIN_RATE = 0.15f
 
@@ -52,6 +62,21 @@ object StemTransitionMath {
 
     /** Summed-mix trim: unity at the transition edges, [HEADROOM_TRIM] in the middle. */
     fun headroom(edgeFactor: Float): Float = 1f - (1f - HEADROOM_TRIM) * edgeFactor.coerceIn(0f, 1f)
+
+    /**
+     * Applies a club-style bass swap to [base]: the outgoing bass stem stays at full level until the crossover (the
+     * middle of the transition) and the incoming bass takes over, with a smooth ramp at least [MIN_EDGE_MS] wide.
+     */
+    fun bassSwap(base: StemGains, progress: Float, intensity: Float, durationFrames: Long): StemGains {
+        val i = intensity.coerceIn(0f, 1f)
+        val minWidth = MIN_EDGE_MS * StemMath.SAMPLE_RATE / 1000f / durationFrames.coerceAtLeast(1L)
+        val w = maxOf(BASS_SWAP_MIN_WIDTH, minWidth)
+        val s = hold(progress, 0.5f - w, 0.5f + w)
+        return base.copy(
+            aBass = base.aBass * (1f - i) + (1f - s) * i,
+            bBass = base.bBass * (1f - i) + s * i,
+        )
+    }
 
     fun gains(effect: StemEffect, progress: Float, brakeStart: Float = DEFAULT_BRAKE_START): StemGains {
         val p = progress.coerceIn(0f, 1f)

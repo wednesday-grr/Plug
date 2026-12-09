@@ -10,8 +10,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 /** Wires the stem pipeline to app storage. Not yet connected to settings/UI/playback (Phase H). */
 object StemSeparation {
     const val DEFAULT_CACHE_BYTES = 1_000_000_000L
-    /** Below this the 12 s segment (~70 MB of spectra and tensors) plus the 79 MB model is unsafe. */
-    private const val MIN_TOTAL_RAM_BYTES = 3L * 1024 * 1024 * 1024
+    /** The HTDemucs session needs roughly 1.1 GB (316 MB weights plus activations), so smaller devices are excluded. */
+    private const val MIN_TOTAL_RAM_BYTES = 6L * 1024 * 1024 * 1024
 
     fun modelStore(context: Context) = StemModelStore(java.io.File(context.filesDir, "stem-models"))
 
@@ -39,7 +39,7 @@ object StemSeparation {
             modelVersion = store.spec.version,
             isModelInstalled = store::isInstalled,
             openModel = {
-                OnnxSpleeterModel(store.file(StemModelSpec.VOCALS), store.file(StemModelSpec.ACCOMPANIMENT))
+                OnnxHtdemucsModel(store.file(StemModelSpec.MODEL_FILE))
             },
             openSource = { uri -> MediaCodecStereoSource(app, Uri.parse(uri)) },
             contentSha256 = { uri ->

@@ -89,17 +89,17 @@ class StemPlayer(
             var readers: List<StemPcmReader> = emptyList()
             var out: StemAudioOutput? = null
             try {
-                readers = listOf(outgoing.vocals, outgoing.accompaniment, incoming.vocals, incoming.accompaniment).map { StemPcmReader(it) }
+                readers = (outgoing.files + incoming.files).map { StemPcmReader(it) }
                 out = outputFactory()
                 out.setVolume(volume)
                 val elapsedFrames = ((System.nanoTime() - sampledAtNanos).coerceAtLeast(0L) * StemMath.SAMPLE_RATE / 1_000_000_000L) +
                     SETUP_SLACK_FRAMES
                 val base = progressAtSampleFrames + elapsedFrames
                 val startSpeed = incomingSpeed?.invoke((base.toFloat() / durationFrames).coerceIn(0f, 1f)) ?: 1f
-                readers[0].seekToFrame(outgoingStartFrame + elapsedFrames); readers[1].seekToFrame(outgoingStartFrame + elapsedFrames)
+                for (k in 0..3) readers[k].seekToFrame(outgoingStartFrame + elapsedFrames)
                 // The incoming deck has been stretched, so it has advanced through the file faster than wall time.
                 val incomingFrame = incomingStartFrame + (elapsedFrames * startSpeed).toLong()
-                readers[2].seekToFrame(incomingFrame); readers[3].seekToFrame(incomingFrame)
+                for (k in 4..7) readers[k].seekToFrame(incomingFrame)
                 val total = durationFrames - base
                 if (total <= 0) { mainDone = true; running.set(false); onFinished(); return@Thread }
                 totalFrames = total
@@ -107,18 +107,29 @@ class StemPlayer(
                 val activeRoutes = if (vinyl) StemRoutes.NONE else routes
                 val tail = StemRouting.tailFrames(activeRoutes, bpm)
                 val tailFade = minOf(TAIL_FADE_FRAMES, maxOf(tail, 1L))
-                val sources = readers.map { r -> object : StemSource { override fun read(out: FloatArray, frames: Int) = r.read(out, frames) } }
+                // Stem files are ordered vocals, drums, bass, other; the instrumental bed is drums + other.
+                val bassSwap = activeRoutes.instrumental == StemRoute.BASS_SWAP
+                val instrumentalRoute = if (bassSwap) StemRoute.NONE else activeRoutes.instrumental
+                val bassRoute = if (bassSwap) StemRoute.NONE else activeRoutes.instrumental
                 val stretcher = incomingSpeed?.let { speed ->
-                    StemTempoStretcher(readers[2], readers[3]) { f -> speed(((base + f).toFloat() / durationFrames).coerceIn(0f, 1f)) }
+                    StemTempoStretcher(readers[4], SumStemSource(readers[5], readers[7]), readers[6]) { f ->
+                        speed(((base + f).toFloat() / durationFrames).coerceIn(0f, 1f))
+                    }
                 }
                 val brakeRate = StemRate { f ->
                     StemTransitionMath.brakeRate(((base + f).toFloat() / durationFrames).coerceIn(0f, 1f), brakeStart)
                 }
-                var s0: StemSource = sources[0]
-                var s1: StemSource = sources[1]
-                var s2: StemSource = stretcher?.vocals ?: sources[2]
-                var s3: StemSource = stretcher?.accompaniment ?: sources[3]
-                if (vinyl) { s0 = VariableRateSource(s0, brakeRate); s1 = VariableRateSource(s1, brakeRate) }
+                var aVocal: StemSource = readers[0]
+                var aInst: StemSource = SumStemSource(readers[1], readers[3])
+                var aBass: StemSource = readers[2]
+                var bVocal: StemSource = stretcher?.vocals ?: readers[4]
+                var bInst: StemSource = stretcher?.accompaniment ?: SumStemSource(readers[5], readers[7])
+                var bBass: StemSource = stretcher?.bass ?: readers[6]
+                if (vinyl) {
+                    aVocal = VariableRateSource(aVocal, brakeRate)
+                    aInst = VariableRateSource(aInst, brakeRate)
+                    aBass = VariableRateSource(aBass, brakeRate)
+                }
                 val ringVocal = activeRoutes.vocal.rings
                 val ringInstrumental = activeRoutes.instrumental.rings
                 fun leadIn(f: Long) = (f.toFloat() / EDGE_FRAMES).coerceIn(0f, 1f)
@@ -126,40 +137,45 @@ class StemPlayer(
                 fun progressAt(f: Long) = ((base + f).toFloat() / durationFrames).coerceIn(0f, 1f)
                 fun rawGains(f: Long): StemGains {
                     val progress = progressAt(f)
-                    val g = StemTransitionMath.gains(effect, progress, brakeStart)
+                    var g = StemTransitionMath.gains(effect, progress, brakeStart)
+                    if (bassSwap) g = StemTransitionMath.bassSwap(g, progress, effectIntensity, durationFrames)
                     val o = outgoingTrim(progress) * leadIn(f)
                     val i = incomingTrim(progress) * leadOut(f)
-                    return StemGains(g.aVocal * o, g.aInstrumental * o, g.bVocal * i, g.bInstrumental * i)
+                    return StemGains(
+                        g.aVocal * o, g.aInstrumental * o, g.bVocal * i, g.bInstrumental * i,
+                        g.aBass * o, g.bBass * i,
+                    )
                 }
                 if (activeRoutes.anyActive) {
                     // Ringing stems feed the effect with an un-gained send so the echo/reverb tail outlives the dry fade.
-                    fun wrap(src: StemSource, route: StemRoute, isOutgoing: Boolean, vocal: Boolean): StemSource {
+                    fun wrap(src: StemSource, route: StemRoute, isOutgoing: Boolean, pick: (StemGains) -> Float): StemSource {
                         if (route == StemRoute.NONE) return src
                         val ring = isOutgoing && route.rings
                         return ProcessedStemSource(src, StemEffectProcessor(), StemEffectConfigurator { p, f ->
                             val progress = progressAt(f)
                             StemRouting.configure(p, route, isOutgoing, progress, effectIntensity, bpm)
                             if (ring) {
-                                val g = rawGains(f)
-                                p.dry = if (vocal) g.aVocal else g.aInstrumental
+                                p.dry = pick(rawGains(f))
                                 p.send = leadIn(f) * (1f - ((progress - 0.75f) / 0.25f).coerceIn(0f, 1f))
                             }
                         })
                     }
-                    s0 = wrap(s0, activeRoutes.vocal, true, true)
-                    s1 = wrap(s1, activeRoutes.instrumental, true, false)
-                    s2 = wrap(s2, activeRoutes.vocal, false, true)
-                    s3 = wrap(s3, activeRoutes.instrumental, false, false)
+                    aVocal = wrap(aVocal, activeRoutes.vocal, true) { it.aVocal }
+                    aInst = wrap(aInst, instrumentalRoute, true) { it.aInstrumental }
+                    aBass = wrap(aBass, bassRoute, true) { it.aBass }
+                    bVocal = wrap(bVocal, activeRoutes.vocal, false) { it.bVocal }
+                    bInst = wrap(bInst, instrumentalRoute, false) { it.bInstrumental }
+                    bBass = wrap(bBass, bassRoute, false) { it.bBass }
                 }
-                val mixer = StemMixer(s0, s1, s2, s3) { f ->
+                val mixer = StemMixer(aVocal, aInst, aBass, bVocal, bInst, bBass) { f ->
                     val g = rawGains(f)
-                    val h = if (activeRoutes.anyActive) {
-                        StemTransitionMath.headroom(if (tail > 0) leadIn(f) else minOf(leadIn(f), leadOut(f)))
-                    } else 1f
+                    // Permanent -4.5 dB summing headroom, eased to unity at the deck hand-over edges.
+                    val h = StemTransitionMath.headroom(if (tail > 0) leadIn(f) else minOf(leadIn(f), leadOut(f)))
                     val env = if (f < total) 1f else ((total + tail - f).toFloat() / tailFade).coerceIn(0f, 1f)
                     StemGains(
                         (if (ringVocal) env else g.aVocal) * h, (if (ringInstrumental) env else g.aInstrumental) * h,
                         g.bVocal * h, g.bInstrumental * h,
+                        (if (ringInstrumental) env else g.aBass) * h, g.bBass * h,
                     )
                 }
                 val buf = FloatArray(BLOCK_FRAMES * 2)

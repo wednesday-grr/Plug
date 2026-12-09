@@ -8,18 +8,19 @@ import kotlin.math.roundToLong
 import kotlin.math.sqrt
 
 /**
- * Pitch-preserving time-stretch (WSOLA) of the incoming vocal and accompaniment stems, with a variable speed so the
- * tempo can be ramped back to native. Both stems are processed as one 4-channel signal (vocal L/R, accompaniment L/R):
- * grain positions are searched on the combined signal and shared by every channel, so the two stems are cut and
- * overlapped identically and stay sample-locked to one another.
+ * Pitch-preserving time-stretch (WSOLA) of the incoming vocal, instrumental and bass stems, with a variable speed so
+ * the tempo can be ramped back to native. The stems are processed as one 6-channel signal (three stereo pairs): grain
+ * positions are searched on the combined signal and shared by every channel, so all stems are cut and overlapped
+ * identically and stay sample-locked to one another.
  *
  * [speedAt] receives the output frame index (0 = first frame produced) and returns the playback speed there
- * (1.1 consumes 10% more input than output). The two [StemSource] views share one block: [vocals] must be read first,
- * then [accompaniment] with the same frame count.
+ * (1.1 consumes 10% more input than output). The three [StemSource] views share one block: [vocals] must be read
+ * first, then [accompaniment] and [bass] with the same frame count.
  */
 class StemTempoStretcher(
-    private val vocalReader: StemPcmReader,
-    private val accompanimentReader: StemPcmReader,
+    private val vocalReader: StemSource,
+    private val accompanimentReader: StemSource,
+    private val bassReader: StemSource,
     private val speedAt: (outputFrame: Long) -> Float,
 ) {
     private val window = FloatArray(GRAIN) { (0.5 * (1.0 - cos(2.0 * PI * it / GRAIN))).toFloat() }
@@ -28,6 +29,7 @@ class StemTempoStretcher(
     private var inputFrames = 0
     private val chunkV = FloatArray(CHUNK * 2)
     private val chunkA = FloatArray(CHUNK * 2)
+    private val chunkB = FloatArray(CHUNK * 2)
 
     private var out = FloatArray(GRAIN * 4 * CHANNELS)
     private var outFrames = 0
@@ -57,6 +59,13 @@ class StemTempoStretcher(
         }
     }
 
+    val bass: StemSource = object : StemSource {
+        override fun read(out: FloatArray, frames: Int): Int {
+            copy(out, frames, 4)
+            return frames
+        }
+    }
+
     private fun copy(dst: FloatArray, frames: Int, firstChannel: Int) {
         val n = min(frames, blockFrames)
         for (f in 0 until n) {
@@ -80,6 +89,7 @@ class StemTempoStretcher(
             // Past the end of a stem the readers return silence, so the stretcher is never starved.
             vocalReader.read(chunkV, CHUNK)
             accompanimentReader.read(chunkA, CHUNK)
+            bassReader.read(chunkB, CHUNK)
             if ((inputFrames + CHUNK) * CHANNELS > input.size) {
                 input = input.copyOf(max(input.size * 2, (inputFrames + CHUNK) * CHANNELS))
             }
@@ -87,6 +97,7 @@ class StemTempoStretcher(
                 val o = (inputFrames + f) * CHANNELS
                 input[o] = chunkV[f * 2]; input[o + 1] = chunkV[f * 2 + 1]
                 input[o + 2] = chunkA[f * 2]; input[o + 3] = chunkA[f * 2 + 1]
+                input[o + 4] = chunkB[f * 2]; input[o + 5] = chunkB[f * 2 + 1]
             }
             inputFrames += CHUNK
         }
@@ -102,7 +113,7 @@ class StemTempoStretcher(
 
     private fun mono(abs: Long): Float {
         val o = ((abs - inputStart) * CHANNELS).toInt()
-        return input[o] + input[o + 1] + input[o + 2] + input[o + 3]
+        return input[o] + input[o + 1] + input[o + 2] + input[o + 3] + input[o + 4] + input[o + 5]
     }
 
     /** Normalised correlation of the grain starting at [s] with the natural continuation of the previous grain. */
@@ -156,7 +167,7 @@ class StemTempoStretcher(
     }
 
     companion object {
-        const val CHANNELS = 4
+        const val CHANNELS = 6
         const val GRAIN = 1024
         const val HOP = GRAIN / 2
         const val SEARCH = 256L

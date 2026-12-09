@@ -38,7 +38,7 @@ class StemSeparationManager(
     private val modelId: String,
     private val modelVersion: String,
     private val isModelInstalled: () -> Boolean,
-    private val openModel: () -> SpectrogramModel,
+    private val openModel: () -> StemSeparationModel,
     private val openSource: (uri: String) -> StereoPcmSource,
     private val contentSha256: (uri: String) -> String,
     private val eligibility: () -> Boolean = { true },
@@ -107,7 +107,7 @@ class StemSeparationManager(
                 openSource(uri).let { source ->
                     try {
                         val w = cache.beginWrite(key).also { writer = it }
-                        StemSeparator(model).separate(source, w, cancelled) { done ->
+                        HtdemucsSeparator(model).separate(source, w, cancelled) { done ->
                             set(trackId, StemStatus.Processing(done))
                         }
                     } finally {

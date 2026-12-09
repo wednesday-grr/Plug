@@ -133,14 +133,14 @@ class MediaCodecStereoSource(
                 "Unsupported PCM encoding $encoding"
             }
             require(rate in 8_000..192_000 && channels > 0) { "Unsupported PCM format" }
-            resampler = StereoLinearResampler(rate, SpleeterDsp.SAMPLE_RATE)
+            resampler = StereoLinearResampler(rate, StemMath.SAMPLE_RATE)
             progressed = true
         } else if (out >= 0) {
             progressed = true
             val buffer = checkNotNull(codec.getOutputBuffer(out)).order(ByteOrder.nativeOrder())
             buffer.position(info.offset)
             buffer.limit(info.offset + info.size)
-            val activeResampler = resampler ?: StereoLinearResampler(rate, SpleeterDsp.SAMPLE_RATE).also { resampler = it }
+            val activeResampler = resampler ?: StereoLinearResampler(rate, StemMath.SAMPLE_RATE).also { resampler = it }
             val bytes = if (encoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
             while (buffer.remaining() >= bytes * channels) {
                 var l = 0f

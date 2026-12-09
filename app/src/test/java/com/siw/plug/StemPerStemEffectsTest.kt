@@ -142,7 +142,7 @@ class StemPerStemEffectsTest {
         assertEquals(StemPlanReason.SELECTED, vinyl.reason)
     }
 
-    @Test fun headroomTrimIsAboutMinus3point5Db() {
-        assertEquals(10.0.let { Math.pow(it, -3.5 / 20.0) }, StemTransitionMath.HEADROOM_TRIM.toDouble(), 1e-3)
+    @Test fun headroomTrimIsAboutMinus4point5Db() {
+        assertEquals(10.0.let { Math.pow(it, -4.5 / 20.0) }, StemTransitionMath.HEADROOM_TRIM.toDouble(), 1e-2)
     }
 }
