@@ -13,7 +13,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
-enum class StemFailure { NOT_ELIGIBLE, MODEL_MISSING, MODEL_ERROR, DECODE_ERROR, INTEGRITY, IO }
+enum class StemFailure { NOT_ELIGIBLE, MODEL_MISSING, MODEL_ERROR, LOW_MEMORY, DECODE_ERROR, INTEGRITY, IO }
 
 /** Lifecycle of the stems for one track. Only [Ready] means real, checksum-verified separated audio exists. */
 sealed interface StemStatus {
@@ -42,6 +42,8 @@ class StemSeparationManager(
     private val openSource: (uri: String) -> StereoPcmSource,
     private val contentSha256: (uri: String) -> String,
     private val eligibility: () -> Boolean = { true },
+    /** Checked just before the model is loaded; false defers this track (retried on the next request). */
+    private val hasFreeMemory: () -> Boolean = { true },
 ) {
     private val state = MutableStateFlow<Map<String, StemStatus>>(emptyMap())
     val statuses: StateFlow<Map<String, StemStatus>> = state.asStateFlow()
@@ -100,6 +102,7 @@ class StemSeparationManager(
             set(trackId, StemStatus.Invalid("Cached stems failed checksum verification"))
             set(trackId, StemStatus.Processing(0))
         }
+        if (!hasFreeMemory()) { set(trackId, StemStatus.Failed(StemFailure.LOW_MEMORY, null)); return }
         val cancelled = { Thread.currentThread().isInterrupted }
         var writer: StemCache.Writer? = null
         try {

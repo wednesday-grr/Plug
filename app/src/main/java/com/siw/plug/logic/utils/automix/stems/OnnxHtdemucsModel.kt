@@ -16,7 +16,11 @@ import java.nio.ByteOrder
 class OnnxHtdemucsModel(modelFile: File, threads: Int = defaultThreads()) : StemSeparationModel {
     private val env = OrtEnvironment.getEnvironment()
     private val options = OrtSession.SessionOptions().apply {
-        setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        // EXTENDED_OPT skips the layout transforms of ALL_OPT, which duplicate the 316 MB weights; arena and memory
+        // pattern are off so activation memory is returned to the OS after each window instead of being pooled.
+        setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT)
+        runCatching { setCPUArenaAllocator(false) }
+        runCatching { setMemoryPatternOptimization(false) }
         val xnnpack = runCatching { addXnnpack(mapOf("intra_op_num_threads" to threads.toString())) }.isSuccess
         // With XNNPACK the thread pool lives in the provider; keep the CPU pool at one to avoid oversubscription.
         setIntraOpNumThreads(if (xnnpack) 1 else threads)

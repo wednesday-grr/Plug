@@ -10,8 +10,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 /** Wires the stem pipeline to app storage. Not yet connected to settings/UI/playback (Phase H). */
 object StemSeparation {
     const val DEFAULT_CACHE_BYTES = 1_000_000_000L
-    /** The HTDemucs session needs roughly 1.1 GB (316 MB weights plus activations), so smaller devices are excluded. */
-    private const val MIN_TOTAL_RAM_BYTES = 6L * 1024 * 1024 * 1024
+    /** The HTDemucs session needs roughly 1.1 GB (316 MB weights plus activations), so smaller devices are excluded.
+     *  Nominal 6 GB devices report about 5.3-5.6 GB of usable RAM, so the cut-off sits at 5 GB. */
+    private const val MIN_TOTAL_RAM_BYTES = 5L * 1024 * 1024 * 1024
 
     fun modelStore(context: Context) = StemModelStore(java.io.File(context.filesDir, "stem-models"))
 
@@ -47,7 +48,17 @@ object StemSeparation {
                     .use { sha256Hex(it) }
             },
             eligibility = { isDeviceEligible(app) },
+            hasFreeMemory = { hasFreeMemoryForSeparation(app) },
         )
+    }
+
+    /** Inference peaks well above the model size; below this much free RAM the low-memory killer takes the app. */
+    private const val MIN_FREE_RAM_BYTES = 2L * 1024 * 1024 * 1024
+
+    fun hasFreeMemoryForSeparation(context: Context): Boolean {
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo().also(activityManager::getMemoryInfo)
+        return !info.lowMemory && info.availMem >= MIN_FREE_RAM_BYTES
     }
 }
 

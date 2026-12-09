@@ -25,21 +25,21 @@ data class StemModelSpec(
         private const val HF_REVISION = "d54ed9eb60e258ea82131c6ee14578628816456a"
         private const val HF_BASE = "https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/$HF_REVISION/"
 
-        const val MODEL_FILE = "htdemucs.onnx"
+        const val MODEL_FILE = "htdemucs_fp16weights.onnx"
 
         /**
-         * HTDemucs 4-stem (drums, bass, other, vocals), fp32 ONNX export published by StemSplit.io under the MIT
+         * HTDemucs 4-stem (drums, bass, other, vocals), ONNX export with fp16-stored weights (about 166 MB, activations stay fp32) published by StemSplit.io under the MIT
          * licence (Meta/Facebook Research Demucs weights are MIT as well). Input `mix` [1,2,343980], output
          * `stems` [1,4,2,343980] at 44.1 kHz.
          */
-        val HTDEMUCS_4STEMS_FP32 = StemModelSpec(
+        val HTDEMUCS_4STEMS_FP16W = StemModelSpec(
             id = "htdemucs-4stems",
-            version = "fp32-$HF_REVISION",
+            version = "fp16w-$HF_REVISION",
             license = "MIT (Meta Demucs weights; StemSplit.io ONNX export)",
             provenance = "huggingface.co/StemSplitio/htdemucs-onnx@$HF_REVISION",
             files = listOf(
-                StemModelFile(MODEL_FILE, HF_BASE + MODEL_FILE, 316_446_953L,
-                    "68d0bf16428ef66e692cdff8a9ccf28f1ef3f69440d57e58605a4cc55fcc5e74"),
+                StemModelFile(MODEL_FILE, HF_BASE + MODEL_FILE, 165_612_636L,
+                    "d05c269d0178d2a72ad484b10b11dd370193fc923201c3b27a99f848745db70a"),
             ),
         )
     }
@@ -49,7 +49,7 @@ class StemModelIntegrityException(message: String) : Exception(message)
 /** Stores model files under [dir]. Downloads are staged as `.part` files and published only after hash verification. */
 class StemModelStore(
     private val dir: File,
-    val spec: StemModelSpec = StemModelSpec.HTDEMUCS_4STEMS_FP32,
+    val spec: StemModelSpec = StemModelSpec.HTDEMUCS_4STEMS_FP16W,
     private val open: (String) -> InputStream = ::openHttps,
 ) {
     fun file(name: String) = File(dir, name)

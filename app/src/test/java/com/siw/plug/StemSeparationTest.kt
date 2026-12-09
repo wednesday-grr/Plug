@@ -238,11 +238,11 @@ class StemSeparationTest {
     }
 
     @Test fun pinnedModelSpecDescribesTheHtdemucsFile() {
-        val spec = StemModelSpec.HTDEMUCS_4STEMS_FP32
+        val spec = StemModelSpec.HTDEMUCS_4STEMS_FP16W
         assertEquals(1, spec.files.size)
-        assertEquals(316_446_953L, spec.totalBytes)
+        assertEquals(165_612_636L, spec.totalBytes)
         assertTrue(spec.files.all { it.url.startsWith("https://") && it.sha256.length == 64 })
-        assertTrue(spec.files.single().url.contains(spec.version.removePrefix("fp32-")))
+        assertTrue(spec.files.single().url.contains(spec.version.removePrefix("fp16w-")))
         assertTrue(spec.license.contains("MIT"))
     }
 
@@ -267,11 +267,12 @@ class StemSeparationTest {
         frames: Int = 60_000,
         model: () -> StemSeparationModel = { FractionModel() },
         eligible: Boolean = true,
+        freeMemory: Boolean = true,
     ): StemSeparationManager {
         val mix = tone(440.0, frames)
         return StemSeparationManager(
             scope, Dispatchers.Default, cache, "m", "v1", { installed },
-            { opens.incrementAndGet(); model() }, { ArraySource(mix, mix) }, { "hash-$it" }, { eligible },
+            { opens.incrementAndGet(); model() }, { ArraySource(mix, mix) }, { "hash-$it" }, { eligible }, { freeMemory },
         )
     }
 
@@ -315,6 +316,17 @@ class StemSeparationTest {
         assertEquals("model exploded", failed.detail)
         assertTrue(cache.entries().isEmpty())
         assertTrue(cache.entries().isEmpty() && File(tmp, "c").listFiles()!!.isEmpty())
+        scope.cancel()
+    }
+
+    @Test fun managerDefersSeparationWithoutLoadingTheModelWhenRamIsLow() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val opens = AtomicInteger()
+        val m = manager(scope, StemCache(File(tmp, "c"), 50_000_000), opens = opens, freeMemory = false)
+        m.request("a", "u")
+        val failed = await(m, "a") { it is StemStatus.Failed } as StemStatus.Failed
+        assertEquals(StemFailure.LOW_MEMORY, failed.reason)
+        assertEquals(0, opens.get())
         scope.cancel()
     }
 
