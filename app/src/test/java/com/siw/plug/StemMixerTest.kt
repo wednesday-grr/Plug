@@ -102,7 +102,7 @@ class StemMixerTest {
         assertEquals(StemPlanReason.LOUDNESS_MISMATCH, plan(ev(), ev(lufs = -30.0)).reason)
         assertEquals(StemPlanReason.BEAT_EVIDENCE_MISSING, plan(ev(), ev(conf = 0.2f)).reason)
         assertEquals(StemPlanReason.TEMPO_MISMATCH, plan(ev(), ev(bpm = 128.0)).reason)
-        assertEquals(StemPlanReason.KEY_INCOMPATIBLE, plan(ev(), ev(key = "2B")).reason)
+        assertEquals(StemPlanReason.SELECTED, plan(ev(), ev(key = "2B")).reason)
         assertNull(plan(ev(), ev(bpm = null)).effect)
     }
 

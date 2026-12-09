@@ -29,7 +29,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [25])
+@Config(application = Application::class, sdk = [29])
 class PhaseHTest {
     private fun prefs() = RuntimeEnvironment.getApplication()
         .getSharedPreferences("phase-h", Context.MODE_PRIVATE).also { it.edit().clear().commit() }

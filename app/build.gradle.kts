@@ -20,6 +20,7 @@ val useEssentia = useEssentiaSetting.toBooleanStrictOrNull()
 plugins {
     id("com.android.application")
     id("com.android.built-in-kotlin")
+    id("com.google.devtools.ksp")
     id("androidx.baselineprofile")
     kotlin("plugin.parcelize")
     kotlin("plugin.compose")
@@ -109,20 +110,20 @@ android {
         lintConfig = file("lint.xml")
     }
 
+    externalNativeBuild {
+        cmake {
+            path("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+    ndkVersion = "27.2.12479018"
     if (useEssentia) {
         sourceSets.getByName("main").assets.srcDir(file("essentia-artifacts/arm64-v8a/licenses"))
-        externalNativeBuild {
-            cmake {
-                path("src/main/cpp/CMakeLists.txt")
-                version = "3.22.1"
-            }
-        }
-        ndkVersion = "27.2.12479018"
     }
 
     defaultConfig {
         applicationId = appIdOverride ?: "com.siw.plug"
-        minSdk = 23
+        minSdk = 29
         resourceConfigurations += listOf("en")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "HAS_ESSENTIA", useEssentia.toString())
@@ -394,6 +395,10 @@ dependencies {
     //implementation("androidx.paging:paging-runtime-ktx:3.2.1") TODO paged, partial, flow based library loading
     //implementation("androidx.paging:paging-guava:3.2.1") TODO do we have guava? do we need this?
     implementation("androidx.preference:preference-ktx:1.2.1")
+    implementation("androidx.room:room-runtime:2.8.5")
+    implementation("androidx.room:room-ktx:2.8.5")
+    ksp("androidx.room:room-compiler:2.8.5")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("androidx.transition:transition-ktx:1.6.0") // <-- for predictive back TODO can we remove explicit dep now?
     implementation("com.mikepenz:aboutlibraries-compose-m3:$aboutLibsVersion")
     implementation("com.google.android.material:material:1.13.0")

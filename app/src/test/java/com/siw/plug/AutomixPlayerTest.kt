@@ -41,7 +41,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [25])
+@Config(application = Application::class, sdk = [29])
 class AutomixPlayerTest {
     @Test
     fun automixDecksUseIndependentSessions() {

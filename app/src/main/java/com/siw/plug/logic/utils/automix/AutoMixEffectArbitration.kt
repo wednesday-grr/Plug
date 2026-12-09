@@ -472,6 +472,9 @@ object AutoMixEffectCompatibilityEvaluator {
             AutoMixEffect.LINEAR_FADE, AutoMixEffect.SMOOTH_CROSSFADE ->
                 result(first, second, EffectCompatibility.CONDITIONALLY_COMPATIBLE,
                     "The deck envelope hands over to the stem player at the edges and is the fallback if stems fail.")
+            AutoMixEffect.BASS_BOOST, AutoMixEffect.AUTOMATIC_GAIN_CONTROL ->
+                result(first, second, EffectCompatibility.CONDITIONALLY_COMPATIBLE,
+                    "Deck EQ and gain run on the decks only; they are bypassed while stem mode is on and restored afterwards.")
             AutoMixEffect.BEATMATCH, AutoMixEffect.BPM_MATCHING ->
                 result(first, second, EffectCompatibility.CONDITIONALLY_COMPATIBLE,
                     "Stems play at 1.0x, so only a start-phase alignment with a near-unity tempo ratio is compatible.")

@@ -27,7 +27,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [25])
+@Config(application = Application::class, sdk = [29])
 class LoudnessWiringTest {
     private val rate = 48_000
 

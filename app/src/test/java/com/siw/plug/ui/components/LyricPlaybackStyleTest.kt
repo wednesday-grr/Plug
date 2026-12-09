@@ -36,7 +36,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [28])
+@Config(application = Application::class, sdk = [29])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LyricPlaybackStyleTest {
     @Test
@@ -610,8 +610,10 @@ class LyricPlaybackStyleTest {
             view.measure(View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY))
             view.layout(0, 0, 800, 800)
-            val bitmap = Bitmap.createBitmap(800, 800, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
+            // RenderNode recording canvases accept drawRenderNode; bitmap canvases do not (API 29+)
+            val recorder = android.graphics.RenderNode("test")
+            recorder.setPosition(0, 0, 800, 800)
+            val canvas = recorder.beginRecording(800, 800)
             view.draw(canvas)
             assertEquals(0, view.scrollY)
             position = 2500uL
@@ -625,7 +627,7 @@ class LyricPlaybackStyleTest {
             position = 1500uL
             view.draw(canvas)
             assertEquals(0, view.scrollY)
-            bitmap.recycle()
+            recorder.endRecording()
         } finally {
             prefs.edit().putBoolean("lyric_no_animation", previous).commit()
         }

@@ -19,7 +19,7 @@ import org.robolectric.annotation.Config
 import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [25])
+@Config(application = Application::class, sdk = [29])
 class TransitionInfoLocalizationTest {
     @Test
     fun unsupportedLocalesFallBackToEnglishMissingDataAndReasons() {

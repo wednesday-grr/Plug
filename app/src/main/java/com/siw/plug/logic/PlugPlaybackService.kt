@@ -1046,7 +1046,8 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
             key == "automix_fade_curve_intensity" || key == "automix_loudness_matching" ||
             key == "automix_agc" || key == "automix_bass_boost" ||
             key == "automix_bass_boost_gain_db" || key == "automix_bass_boost_frequency_hz" ||
-            key == "automix_energy_matching" || key == "automix_stem_transitions"
+            key == "automix_energy_matching" || key == "automix_stem_transitions" ||
+            key == com.siw.plug.logic.utils.automix.BeatGridConfidenceSetting.KEY
         ) {
             automixSettings.settings.value.let { settings ->
                 automixPlayer?.updateAutomixConfig(
@@ -1055,7 +1056,8 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
                     settings.additionalEffects, settings.effectIntensityPercent,
                     settings.loopTransitionBeats, settings.fadeCurveIntensityPercent,
                     settings.loudnessMatchingEnabled, settings.agcEnabled, settings.bassBoost,
-                    settings.energyMatchingEnabled, settings.stemTransitionsEnabled
+                    settings.energyMatchingEnabled, settings.stemTransitionsEnabled,
+                    settings.minBeatGridConfidence
                 )
             }
         } else if (key == "offload") {
@@ -1236,7 +1238,7 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
                     it.automaticDuration, it.maxSkipSeconds, it.additionalEffects,
                     it.effectIntensityPercent, it.loopTransitionBeats, it.fadeCurveIntensityPercent,
                     it.loudnessMatchingEnabled, it.agcEnabled, it.bassBoost, it.energyMatchingEnabled,
-                    it.stemTransitionsEnabled
+                    it.stemTransitionsEnabled, it.minBeatGridConfidence
                 )
             }
             newAutomix.onActiveDeckChanged = { outgoing, incoming ->
@@ -1511,6 +1513,14 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
                         snapshot.incomingLufs?.let { putFloat("incoming_lufs", it) }
                         snapshot.outgoingStems?.let { putString("outgoing_stems", it.name) }
                         snapshot.incomingStems?.let { putString("incoming_stems", it.name) }
+                        snapshot.outgoingTempoConfidence?.let { putFloat("outgoing_tempo_confidence", it) }
+                        snapshot.incomingTempoConfidence?.let { putFloat("incoming_tempo_confidence", it) }
+                        putString("outgoing_grid_mode", snapshot.outgoingGridMode)
+                        putString("incoming_grid_mode", snapshot.incomingGridMode)
+                        snapshot.outgoingGridResidualMs?.let { putFloat("outgoing_grid_residual", it) }
+                        snapshot.incomingGridResidualMs?.let { putFloat("incoming_grid_residual", it) }
+                        snapshot.nativeAnalyzerVersion?.let { putInt("native_analyzer_version", it) }
+                        snapshot.energyDifferenceDb?.let { putFloat("energy_difference", it) }
                         putParcelableArrayList("effects", ArrayList(snapshot.effects.map { effect ->
                             Bundle().apply {
                                 putString("id", effect.effectId)

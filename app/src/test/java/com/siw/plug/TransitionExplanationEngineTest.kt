@@ -157,4 +157,19 @@ class TransitionExplanationEngineTest {
             snapshot, TransitionIdentity(11, "out", "in"), telemetry
         ))
     }
+
+    @Test
+    fun energyDifferenceUsesLufsThenFallsBack() {
+        assertEquals(-1.2f, TransitionExplanationEngine.energyDifferenceDb(-8.51, -9.71, 5f)!!, 0.001f)
+        assertEquals(5f, TransitionExplanationEngine.energyDifferenceDb(null, -9.7, 5f)!!, 0.001f)
+        assertNull(TransitionExplanationEngine.energyDifferenceDb(null, null, null))
+    }
+
+    @Test
+    fun camelotKeysFromDeviceAreAClash() {
+        assertEquals(com.siw.plug.logic.utils.automix.stems.CamelotRelation.CLASH,
+            com.siw.plug.logic.utils.automix.stems.CamelotRelation.of("2B", "10B"))
+        assertEquals(com.siw.plug.logic.utils.automix.stems.CamelotRelation.ADJACENT,
+            com.siw.plug.logic.utils.automix.stems.CamelotRelation.of("2B", "3B"))
+    }
 }

@@ -32,7 +32,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [28])
+@Config(application = Application::class, sdk = [29])
 class LyricsAttributionTest {
     private val context: Application = RuntimeEnvironment.getApplication()
 

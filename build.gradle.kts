@@ -10,6 +10,7 @@ plugins {
 	kotlin("android") version kotlinVersion apply false
     kotlin("plugin.parcelize") version kotlinVersion apply false
     kotlin("plugin.compose") version kotlinVersion apply false
+    id("com.google.devtools.ksp") version "2.3.14" apply false
     val aboutLibsVersion = "14.0.0-b02"
     id("com.mikepenz.aboutlibraries.plugin") version aboutLibsVersion apply false
     id("com.mikepenz.aboutlibraries.plugin.android") version aboutLibsVersion apply false

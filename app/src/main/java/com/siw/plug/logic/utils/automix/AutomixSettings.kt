@@ -41,6 +41,7 @@ data class AutomixSettings(
     val bassBoost: BassBoostSettings = BassBoostSettings.OFF,
     val energyMatchingEnabled: Boolean = false,
     val stemTransitionsEnabled: Boolean = false,
+    val minBeatGridConfidence: Float = BeatGridConfidenceSetting.DEFAULT,
 )
 
 class AutomixSettingsStore(private val preferences: SharedPreferences) {
@@ -82,9 +83,8 @@ class AutomixSettingsStore(private val preferences: SharedPreferences) {
                         key == LOOP_TRANSITION_BEATS || key == FADE_CURVE_INTENSITY ||
                         key == LOUDNESS_MATCHING || key == AGC || key == BASS_BOOST ||
                         key == BASS_BOOST_GAIN || key == BASS_BOOST_FREQUENCY || key == ENERGY_MATCHING ||
-                        key == STEM_TRANSITIONS
-                    ) {
-            mutableSettings.value = readSettings()
+                        key == STEM_TRANSITIONS || key == BeatGridConfidenceSetting.KEY
+        ) {            mutableSettings.value = readSettings()
         }
     }
 
@@ -141,6 +141,11 @@ class AutomixSettingsStore(private val preferences: SharedPreferences) {
                         ),
                         energyMatchingEnabled = preferences.getBooleanStrict(ENERGY_MATCHING, false),
                         stemTransitionsEnabled = preferences.getBooleanStrict(STEM_TRANSITIONS, false),
+                        minBeatGridConfidence = BeatGridConfidenceSetting.fromPercent(
+                            preferences.getIntStrict(
+                                BeatGridConfidenceSetting.KEY, BeatGridConfidenceSetting.DEFAULT_PERCENT
+                            )
+                        ),
                     )
     }
 }

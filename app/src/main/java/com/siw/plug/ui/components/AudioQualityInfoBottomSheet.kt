@@ -37,6 +37,7 @@ import com.siw.plug.logic.utils.automix.EffectExecutionStatus
 import com.siw.plug.logic.utils.automix.EffectLifecycleState
 import com.siw.plug.logic.utils.automix.EffectSelectionStatus
 import com.siw.plug.logic.utils.automix.TransitionExecutionStatus
+import com.siw.plug.logic.utils.automix.stems.CamelotRelation
 import com.siw.plug.logic.utils.automix.stems.StemAvailability
 import java.text.NumberFormat
 import kotlin.math.abs
@@ -107,6 +108,14 @@ internal data class DisplayTransition(
     val incomingLufs: Float? = null,
     val outgoingStems: StemAvailability? = null,
     val incomingStems: StemAvailability? = null,
+    val outgoingTempoConfidence: Float? = null,
+    val incomingTempoConfidence: Float? = null,
+    val outgoingGridMode: String? = null,
+    val incomingGridMode: String? = null,
+    val outgoingGridResidualMs: Float? = null,
+    val incomingGridResidualMs: Float? = null,
+    val nativeAnalyzerVersion: Int? = null,
+    val energyDifferenceDb: Float? = null,
 )
 
 internal data class DisplayTrackAnalysis(
@@ -142,7 +151,19 @@ internal class AudioQualityInfoBottomSheet(
     }
 
     init {
-        setContentView(ScrollView(context).apply { addView(content) })
+        val editButton = com.google.android.material.button.MaterialButton(context).apply {
+            setText(R.string.beat_grid_edit)
+            setOnClickListener {
+                player()?.let { BeatGridEditorDialog(context, it).show() }
+            }
+        }
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val margin = 16.dpToPx(context)
+            addView(editButton, LinearLayout.LayoutParams(-1, -2).apply { setMargins(margin, margin, margin, 0) })
+            addView(ScrollView(context).apply { addView(content) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        setContentView(root)
         setOnShowListener {
             scope.launch { state.collect { render(it) } }
             updateJob = scope.launch {
@@ -237,6 +258,11 @@ internal class AudioQualityInfoBottomSheet(
                 value("outgoing_lufs"), value("incoming_lufs"),
                 data.getString("outgoing_stems")?.let { runCatching { StemAvailability.valueOf(it) }.getOrNull() },
                 data.getString("incoming_stems")?.let { runCatching { StemAvailability.valueOf(it) }.getOrNull() },
+                value("outgoing_tempo_confidence"), value("incoming_tempo_confidence"),
+                data.getString("outgoing_grid_mode"), data.getString("incoming_grid_mode"),
+                value("outgoing_grid_residual"), value("incoming_grid_residual"),
+                if (data.containsKey("native_analyzer_version")) data.getInt("native_analyzer_version") else null,
+                value("energy_difference"),
             ), parseBeatEffect(data))
         } catch (e: CancellationException) {
             throw e
@@ -371,7 +397,8 @@ internal class AudioQualityInfoBottomSheet(
         row(R.string.transition_info_incoming_bpm, format(t.incomingBpm))
         row(R.string.transition_info_bpm_difference, format(
             if (t.outgoingBpm != null && t.incomingBpm != null) abs(t.outgoingBpm - t.incomingBpm) else null))
-        val analyzerName = when (t.analyzer) {
+        val analyzerName = t.nativeAnalyzerVersion?.let { context.getString(R.string.automix_analyzer_native_beatgrid, it) }
+            ?: when (t.analyzer) {
             "existing" -> context.getString(R.string.automix_analyzer_existing)
             "essentia" -> context.getString(R.string.automix_analyzer_essentia)
             else -> null
@@ -430,11 +457,31 @@ internal class AudioQualityInfoBottomSheet(
         detail(R.string.transition_info_incoming_stems, t.incomingStems?.let { context.getString(stemAvailabilityLabelRes(it)) })
         detail(R.string.transition_info_outgoing_vocal, format(t.outgoingVocal))
         detail(R.string.transition_info_incoming_vocal, format(t.incomingVocal))
-        detail(R.string.transition_info_bpm_confidence, null)
-        detail(R.string.transition_info_key_compatibility, null)
-        detail(R.string.transition_info_energy, null)
-        detail(R.string.transition_info_tempo_stability, null)
-        detail(R.string.transition_info_analyzer_version, null)
+        fun pair(out: String?, inc: String?) =
+            if (out == null && inc == null) null else context.getString(R.string.transition_info_pair, out ?: unknown, inc ?: unknown)
+        fun stability(mode: String?, residual: Float?): String? = when (mode) {
+            "UNIFORM" -> R.string.transition_info_stability_uniform
+            "ADAPTIVE" -> R.string.transition_info_stability_adaptive
+            else -> null
+        }?.let { context.getString(it, residual?.let(number::format) ?: unknown) }
+        detail(R.string.transition_info_bpm_confidence, pair(
+            (t.outgoingTempoConfidence ?: t.outgoingGrid)?.let(number::format),
+            (t.incomingTempoConfidence ?: t.incomingGrid)?.let(number::format)))
+        detail(R.string.transition_info_key_compatibility, when (CamelotRelation.of(t.outgoingKey, t.incomingKey)) {
+            CamelotRelation.SAME -> R.string.transition_info_key_same
+            CamelotRelation.ADJACENT -> R.string.transition_info_key_adjacent
+            CamelotRelation.CLASH -> R.string.transition_info_key_clash
+            CamelotRelation.UNKNOWN -> null
+        }?.let { context.getString(it, t.outgoingKey, t.incomingKey) })
+        detail(R.string.transition_info_energy, t.energyDifferenceDb?.let {
+            context.getString(R.string.transition_info_energy_value, number.format(it))
+        })
+        detail(R.string.transition_info_tempo_stability, pair(
+            stability(t.outgoingGridMode, t.outgoingGridResidualMs),
+            stability(t.incomingGridMode, t.incomingGridResidualMs)))
+        detail(R.string.transition_info_analyzer_version, t.nativeAnalyzerVersion?.let {
+            context.getString(R.string.automix_analyzer_native_beatgrid, it)
+        } ?: analyzerName)
         detail(R.string.transition_info_warnings, null)
     }
 
@@ -469,6 +516,9 @@ internal class AudioQualityInfoBottomSheet(
         }
         content.addView(toggle)
         effect.reasons.firstOrNull()?.let { text(reason(it)) }
+        if (effect.selection == EffectSelectionStatus.SKIPPED && effect.id == "stem_automix") {
+            effect.executionDetail?.let(::text)
+        }
         content.addView(details)
         val unknown = context.getString(R.string.transition_info_no_data)
         val number = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 }

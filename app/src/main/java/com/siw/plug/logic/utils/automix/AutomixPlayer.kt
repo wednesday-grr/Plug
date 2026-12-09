@@ -53,6 +53,7 @@ import com.siw.plug.logic.utils.automix.stems.StemPlayer
 import com.siw.plug.logic.utils.automix.stems.StemTrackEvidence
 import com.siw.plug.logic.utils.automix.stems.StemTransitionSource
 import kotlinx.coroutines.CoroutineScope
+import com.siw.plug.logic.utils.beatgrid.store.BeatGridMemoryStore
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
@@ -311,6 +312,7 @@ class AutomixPlayer private constructor(
     private var bassBoost = BassBoostSettings.OFF
     private var energyMatchingEnabled = false
     private var stemTransitionsEnabled = false
+    private var minBeatGridConfidence = BeatGridConfidenceSetting.DEFAULT
     private val stemPlayer = StemPlayer({ AudioTrackStemOutput() }) { error -> handler.post { onStemFailed(error) } }
     private var stemEffect: StemEffect? = null
     private var stemEntries: Pair<StemEntry, StemEntry>? = null
@@ -694,8 +696,10 @@ class AutomixPlayer private constructor(
         bassBoost: BassBoostSettings = BassBoostSettings.OFF,
         energyMatchingEnabled: Boolean = false,
         stemTransitionsEnabled: Boolean = false,
+        minBeatGridConfidence: Float = BeatGridConfidenceSetting.DEFAULT,
     ) {
         assertThread()
+        require(minBeatGridConfidence in 0f..1f)
         require(fadeCurveIntensityPercent in 0..100)
         require(loopTransitionBeats in BeatLoopIntervals.supported)
         require(durationSec in 1..30)
@@ -712,10 +716,7 @@ class AutomixPlayer private constructor(
         val transitionStyle = StemConflictPolicy.effectiveStyle(transitionStyle, stemTransitionsEnabled)
         @Suppress("NAME_SHADOWING")
         val additionalEffects = if (stemTransitionsEnabled) emptySet() else additionalEffects
-        @Suppress("NAME_SHADOWING")
-        val agcEnabled = agcEnabled && !stemTransitionsEnabled
-        @Suppress("NAME_SHADOWING")
-        val bassBoost = if (stemTransitionsEnabled) BassBoostSettings.OFF else bassBoost
+
         if (this.enabled != enabled || this.beatmatchEnabled != beatmatchEnabled ||
             durationMs != durationSec * 1000L || this.transitionStyle != transitionStyle ||
             this.automaticDuration != automaticDuration || maxSkipMs != maxSkipSeconds * 1000L ||
@@ -725,8 +726,10 @@ class AutomixPlayer private constructor(
             this.loudnessMatchingEnabled != loudnessMatchingEnabled ||
             this.agcEnabled != agcEnabled ||
             this.energyMatchingEnabled != energyMatchingEnabled ||
-            this.stemTransitionsEnabled != stemTransitionsEnabled
+            this.stemTransitionsEnabled != stemTransitionsEnabled ||
+            this.minBeatGridConfidence != minBeatGridConfidence
         ) cancelTransition()
+        this.minBeatGridConfidence = minBeatGridConfidence
         if (this.stemTransitionsEnabled != stemTransitionsEnabled) stemPrefetched.clear()
         this.stemTransitionsEnabled = stemTransitionsEnabled
         this.loudnessMatchingEnabled = loudnessMatchingEnabled
@@ -1059,10 +1062,21 @@ class AutomixPlayer private constructor(
         samples.addLast(event.positionUs)
     }
 
+    private fun requestBeatGrids() {
+        for (item in listOfNotNull(active.currentMediaItem, nextItem)) {
+            BeatGridMemoryStore.prefetch(decks.context, item)
+        }
+    }
+
     private fun audioMetadata(player: ExoPlayer): ResolvedTrackAudioMetadata {
         val key = player.currentMediaItem?.let(AnalysisKey::from)
         val cached = key?.let { decks.analysisCache?.peekSelected(it) }
-        val metadata = TrackAudioMetadataResolver.resolvePlayer(player, cached)
+        val resolved = TrackAudioMetadataResolver.resolvePlayer(player, cached)
+        val native = player.currentMediaItem?.let(BeatGridMemoryStore::gridFor)
+        val metadata = if (native != null) {
+            resolved.copy(bpm = native.first, beatGrid = native.second)
+        } else resolved
+        if (native != null) return metadata
         val edges = cached?.edgeAnalysis ?: return metadata
         val edgeGrid = when {
             player.currentPosition in 0..edges.startWindowEndMs -> edges.startGrid
@@ -1071,13 +1085,20 @@ class AutomixPlayer private constructor(
         }
         val bpm = metadata.bpm
         val usableGrid = edgeGrid?.takeIf {
-            it.confidence >= 0.8f && it.beatPeriodMs.isFinite() && it.beatPeriodMs > 0 &&
+            it.confidence >= minBeatGridConfidence && it.beatPeriodMs.isFinite() && it.beatPeriodMs > 0 &&
                 (bpm == null || kotlin.math.abs(60_000.0 / it.beatPeriodMs / bpm - 1.0) <= 0.03)
         }
         return if (usableGrid != null) metadata.copy(
             bpm = (60_000.0 / usableGrid.beatPeriodMs).toFloat(),
             beatGrid = usableGrid,
         ) else metadata
+    }
+
+    /** A user-edited grid is authoritative: it is never replaced by edge-measured or estimated grids. */
+    private fun manualGrid(player: ExoPlayer): BeatPhaseAligner.Grid? {
+        val item = player.currentMediaItem ?: return null
+        if (BeatGridMemoryStore.analysisFor(item)?.isManualOverride != true) return null
+        return BeatGridMemoryStore.gridFor(item)?.second
     }
 
     private fun observedEdgeGrid(player: ExoPlayer, outgoing: Boolean): BeatPhaseAligner.Grid? {
@@ -1255,6 +1276,7 @@ class AutomixPlayer private constructor(
         }
         if (!enabled) return
         requestStems()
+        requestBeatGrids()
         if (nextItem == null) return
         if (transition.phase == DeckTransition.Phase.FADING) {
             if (active.pauseAtEndOfMediaItems) {
@@ -1376,20 +1398,22 @@ class AutomixPlayer private constructor(
         val inBpm = incoming.bpm
         val outgoingSamples = if (transition.activeDeck == DeckTransition.Deck.A) samplesA else samplesB
         val incomingSamples = if (transition.standbyDeck == DeckTransition.Deck.A) samplesA else samplesB
-        val outgoingGrid = outgoing.beatGrid?.takeIf { it.confidence >= 0.8f }
+        val outgoingGrid = outgoing.beatGrid?.takeIf { it.confidence >= minBeatGridConfidence }
             ?: BeatPhaseAligner.estimate(outBpm, outgoingSamples.toList())
-        val incomingGrid = incoming.beatGrid?.takeIf { it.confidence >= 0.8f }
+        val incomingGrid = incoming.beatGrid?.takeIf { it.confidence >= minBeatGridConfidence }
             ?: BeatPhaseAligner.estimate(inBpm, incomingSamples.toList())
-        val observedOutgoingGrid = ObservedBeatGrid.best(outgoingGrid, observedEdgeGrid(active, true))
-        val observedIncomingGrid = ObservedBeatGrid.best(incomingGrid, observedEdgeGrid(standby, false))
+        val observedOutgoingGrid = manualGrid(active) ?: ObservedBeatGrid.best(outgoingGrid, observedEdgeGrid(active, true))
+        val observedIncomingGrid = manualGrid(standby) ?: ObservedBeatGrid.best(incomingGrid, observedEdgeGrid(standby, false))
         bpmMatchEvaluation = BpmMatchEvaluator.evaluate(
             outBpm, inBpm, outgoingGrid, incomingGrid,
             active.currentPosition.toDouble(), standby.currentPosition.toDouble(),
+            minimumConfidence = minBeatGridConfidence,
         )
         val phaseAlignment = bpmMatchEvaluation?.selected?.alignment
             ?: BeatPhaseAligner.align(
                 outBpm, inBpm, outgoingGrid, incomingGrid,
-                active.currentPosition.toDouble(), standby.currentPosition.toDouble()
+                active.currentPosition.toDouble(), standby.currentPosition.toDouble(),
+                minBeatGridConfidence,
             )
         val automaticDecision = if (transitionStyle == "auto") {
             AutomixEffectSelector.decide(
@@ -1496,7 +1520,7 @@ class AutomixPlayer private constructor(
             pendingBeatmatchExplanation = if (beatmatchEnabled && !vinylBrakeTransition) {
                 TransitionExplanationEngine.explainBeatmatch(
                     alignment != null, outBpm, inBpm, observedOutgoingGrid, observedIncomingGrid,
-                    bpmMatchEvaluation,
+                    bpmMatchEvaluation, minBeatGridConfidence,
                 )
             } else null
             val delayMs = alignment?.startDelayMs?.let { ceil(it).toLong() } ?: 0L
@@ -1548,6 +1572,16 @@ class AutomixPlayer private constructor(
         if (outgoingItem != null && incomingItem != null) {
             explanationQueue = queueSnapshot()
             val generation = TransitionGeneration.next()
+            val outNative = BeatGridMemoryStore.analysisFor(outgoingItem)?.takeIf { it.hasRhythm }
+            val inNative = BeatGridMemoryStore.analysisFor(incomingItem)?.takeIf { it.hasRhythm }
+            val outLufs = measuredLufs(outgoingItem) ?: outNative?.integratedLufs
+            val inLufs = measuredLufs(incomingItem) ?: inNative?.integratedLufs
+            val rmsDifferenceDb = decks.analysisCache?.let { cache ->
+                val outKey = AnalysisKey.from(outgoingItem)
+                val inKey = AnalysisKey.from(incomingItem)
+                if (outKey == null || inKey == null) null
+                else EnergyMatcher.plan(cache.peekEnergy(outKey), cache.peekEnergy(inKey)).differenceDb
+            }
             mutableTransitionExplanation.value = TransitionAnalysisSnapshot(
                 generation = generation,
                 outgoingId = outgoingItem.mediaId,
@@ -1578,10 +1612,19 @@ class AutomixPlayer private constructor(
                     automaticDecision?.reasons, additionalEffects) +
                     listOfNotNull(pendingBeatmatchExplanation) +
                     listOfNotNull(loopTransitionExplanation(), loudnessExplanation, energyExplanation, stemDecision?.explanation),
-                outgoingLufs = measuredLufs(outgoingItem)?.toFloat(),
-                incomingLufs = measuredLufs(incomingItem)?.toFloat(),
+                outgoingLufs = outLufs?.toFloat(),
+                incomingLufs = inLufs?.toFloat(),
                 outgoingStems = stemAvailability(outgoingItem),
                 incomingStems = stemAvailability(incomingItem),
+                outgoingTempoConfidence = outNative?.tempoConfidence ?: observedOutgoingGrid?.confidence,
+                incomingTempoConfidence = inNative?.tempoConfidence ?: observedIncomingGrid?.confidence,
+                outgoingGridMode = outNative?.gridMode?.name,
+                incomingGridMode = inNative?.gridMode?.name,
+                outgoingGridResidualMs = outNative?.gridResidualMs?.toFloat(),
+                incomingGridResidualMs = inNative?.gridResidualMs?.toFloat(),
+                nativeAnalyzerVersion = if (outNative != null && inNative != null)
+                    maxOf(outNative.analyzerVersion, inNative.analyzerVersion) else null,
+                energyDifferenceDb = TransitionExplanationEngine.energyDifferenceDb(outLufs, inLufs, rmsDifferenceDb),
             )
             gainOwnershipRegistry.beginGeneration(generation)
             gainOwnershipGeneration = generation
@@ -2016,21 +2059,17 @@ class AutomixPlayer private constructor(
         outgoingGrid: BeatPhaseAligner.Grid?,
         incomingGrid: BeatPhaseAligner.Grid?,
     ): StemDecision? {
-        if (!stemTransitionsEnabled) return null
         fun skipped(detail: String) = StemDecision(null, EffectSelectionExplanation(
             AutoMixEffect.STEM_AUTOMIX.id, EffectSelectionStatus.SKIPPED,
             listOf(EffectDecisionReason.STEM_TRANSITION_NOT_APPLIED), null, executionDetail = detail,
         ))
+        if (!stemTransitionsEnabled) return skipped("Stem transitions are turned off in AutoMix settings.")
         val source = decks.stemSource ?: return skipped("No stem pipeline is available in this player.")
         val outgoingItem = active.currentMediaItem
         val incomingItem = standby.currentMediaItem
         if (outgoingItem == null || incomingItem == null) return skipped("Track identity unavailable.")
         if (activeTransitionStyle !in STEM_SMOOTH_STYLES) {
             return skipped("Transition style \"$activeTransitionStyle\" needs deck processing that stems bypass.")
-        }
-        if (additionalEffects.isNotEmpty()) return skipped("Additional deck effects are enabled and stems bypass them.")
-        if (agcEnabled || bassBoost.enabled) {
-            return skipped("AGC or Bass Boost runs on the decks only, so stems would sound different.")
         }
         val outgoingEntry = source.readyEntry(outgoingItem.mediaId)
         val incomingEntry = source.readyEntry(incomingItem.mediaId)

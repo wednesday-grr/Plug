@@ -1,6 +1,20 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(gramophone_essentia LANGUAGES CXX)
+project(gramophone_native LANGUAGES CXX)
 
+# Permissive-license beat-grid engine (original code, no third-party dependencies).
+add_library(plug_beatgrid SHARED
+    beatgrid/beat_engine.cpp
+    beatgrid/beatgrid_jni.cpp)
+target_compile_features(plug_beatgrid PRIVATE cxx_std_17)
+target_compile_options(plug_beatgrid PRIVATE -O3 -ffast-math -fno-finite-math-only)
+target_link_libraries(plug_beatgrid PRIVATE log)
+target_link_options(plug_beatgrid PRIVATE
+        "-Wl,--no-undefined"
+        "-Wl,-z,max-page-size=16384"
+)
+
+# Optional legacy analyzer. Essentia is AGPL-3.0, so it is only built on explicit opt-in.
+if (DEFINED ESSENTIA_ROOT)
 set(ESSENTIA_DIR "${ESSENTIA_ROOT}/${ANDROID_ABI}")
 foreach(required_file lib/libessentia.a build-info.txt licenses/essentia-COPYING.txt licenses/eigen-copyright)
     if (NOT EXISTS "${ESSENTIA_DIR}/${required_file}")
@@ -33,4 +47,4 @@ target_link_options(gramophone_essentia PRIVATE
         "-Wl,--no-undefined"
         "-Wl,-z,max-page-size=16384"
 )
-
+endif()

@@ -35,10 +35,11 @@ data class StemPlan(val effect: StemEffect?, val reason: StemPlanReason, val det
  */
 object StemAutoMixPlanner {
     const val MIN_TRANSITION_MS = 4_000L
-    const val MAX_LUFS_DELTA = 6.0
-    const val MIN_BEAT_CONFIDENCE = 0.5f
+    const val MAX_LUFS_DELTA = 9.0
+    /** Matches the default AutoMix beat-grid confidence threshold so any beat-matchable pair qualifies. */
+    const val MIN_BEAT_CONFIDENCE = 0.3f
     /** Residual tempo error after the incoming stems are time-stretched by the applied speed. */
-    const val MAX_TEMPO_RATIO_ERROR = 0.02
+    const val MAX_TEMPO_RATIO_ERROR = 0.04
     /** Largest pitch-preserving stretch the stem player will apply (matches the deck beat-matching limit). */
     const val MAX_STRETCH = 0.12
     const val ENERGY_RISE_DB = 3.0
@@ -97,16 +98,20 @@ object StemAutoMixPlanner {
             "Skipped: Tempo mismatch ${fmt(ba)} vs ${fmt(bb)} BPM at ${fmt(input.incomingSpeed)}x incoming speed " +
                 "(${fmt(tempoError * 100)}% > ${fmt(MAX_TEMPO_RATIO_ERROR * 100)}% maximum residual)")
         val relation = CamelotRelation.of(a.keyCamelot, b.keyCamelot)
-        if (relation == CamelotRelation.CLASH) return StemPlan(null, StemPlanReason.KEY_INCOMPATIBLE,
-            "Skipped: Key clash (${a.keyCamelot} -> ${b.keyCamelot})")
         val rise = input.energyDeltaDb
         val effect = when {
-            rise != null && rise >= ENERGY_RISE_DB && relation != CamelotRelation.UNKNOWN -> StemEffect.INSTRUMENTAL_DROP
+            rise != null && rise >= ENERGY_RISE_DB &&
+                (relation == CamelotRelation.SAME || relation == CamelotRelation.ADJACENT) -> StemEffect.INSTRUMENTAL_DROP
             relation == CamelotRelation.SAME || relation == CamelotRelation.ADJACENT -> StemEffect.INSTRUMENTAL_FADE
             rise != null && rise < 0 -> StemEffect.VOCAL_TO_INSTRUMENTAL
             else -> StemEffect.INSTRUMENTAL_TO_VOCAL
         }
-        return StemPlan(effect, StemPlanReason.SELECTED, "Selected from loudness, beat grid, key and energy evidence")
+        // A key clash no longer blocks stems: the layer-swapping effects keep both harmonic beds from sounding together.
+        val note = if (relation == CamelotRelation.CLASH) {
+            "Selected from loudness, beat grid and energy evidence; keys ${a.keyCamelot} -> ${b.keyCamelot} clash, " +
+                "so the stems swap layers instead of overlapping harmony"
+        } else "Selected from loudness, beat grid, key and energy evidence"
+        return StemPlan(effect, StemPlanReason.SELECTED, note)
     }
 }
 

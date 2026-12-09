@@ -32,7 +32,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [28])
+@Config(application = Application::class, sdk = [29])
 class MusicStoreWebViewActivityTest {
     @Test
     fun opensSelectedStoreInWebViewAndBackFinishes() {

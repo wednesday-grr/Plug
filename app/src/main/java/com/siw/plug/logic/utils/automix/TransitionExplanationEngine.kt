@@ -115,9 +115,22 @@ internal data class TransitionAnalysisSnapshot(
     val incomingLufs: Float? = null,
     val outgoingStems: StemAvailability? = null,
     val incomingStems: StemAvailability? = null,
+    val outgoingTempoConfidence: Float? = null,
+    val incomingTempoConfidence: Float? = null,
+    val outgoingGridMode: String? = null,
+    val incomingGridMode: String? = null,
+    val outgoingGridResidualMs: Float? = null,
+    val incomingGridResidualMs: Float? = null,
+    /** Version of the native C++ beat grid analyzer behind both grids, null when it did not supply them. */
+    val nativeAnalyzerVersion: Int? = null,
+    val energyDifferenceDb: Float? = null,
 )
 
 internal object TransitionExplanationEngine {
+    /** Incoming minus outgoing loudness in LU, or null unless both are measured. */
+    fun energyDifferenceDb(outgoingLufs: Double?, incomingLufs: Double?, fallbackDb: Float?): Float? =
+        if (outgoingLufs != null && incomingLufs != null) (incomingLufs - outgoingLufs).toFloat() else fallbackDb
+
     fun updateExecution(
         snapshot: TransitionAnalysisSnapshot,
         identity: TransitionIdentity,
@@ -143,6 +156,7 @@ internal object TransitionExplanationEngine {
         outgoingGrid: BeatPhaseAligner.Grid?,
         incomingGrid: BeatPhaseAligner.Grid?,
         evaluation: BpmMatchEvaluation? = null,
+        minimumConfidence: Float = BeatPhaseAligner.DEFAULT_MINIMUM_CONFIDENCE,
     ): EffectSelectionExplanation {
         val selected = evaluation?.selected
         val reason = when {
@@ -157,8 +171,8 @@ internal object TransitionExplanationEngine {
                 ) EffectDecisionReason.BPM_UNAVAILABLE
                 else EffectDecisionReason.BPM_DIFFERENCE_TOO_LARGE
             outgoingGrid == null || incomingGrid == null -> EffectDecisionReason.BEAT_GRID_UNAVAILABLE
-            outgoingGrid.confidence < BeatPhaseAligner.DEFAULT_MINIMUM_CONFIDENCE ||
-                incomingGrid.confidence < BeatPhaseAligner.DEFAULT_MINIMUM_CONFIDENCE ->
+            outgoingGrid.confidence < minimumConfidence ||
+                incomingGrid.confidence < minimumConfidence ->
                 EffectDecisionReason.BEAT_GRID_LOW_CONFIDENCE
             else -> EffectDecisionReason.INSUFFICIENT_ANALYSIS_DATA
         }
@@ -171,7 +185,7 @@ internal object TransitionExplanationEngine {
             if (aligned) EffectSelectionStatus.SELECTED else EffectSelectionStatus.SKIPPED,
             listOf(reason), if (aligned) EffectExecutionStatus.PLANNED else null,
             BeatmatchEvidence(outgoingBpm, incomingBpm, outgoingGrid?.confidence, incomingGrid?.confidence,
-                BeatPhaseAligner.DEFAULT_MINIMUM_CONFIDENCE, AutomixMath.DEFAULT_MAX_TEMPO_DEVIATION,
+                minimumConfidence, AutomixMath.DEFAULT_MAX_TEMPO_DEVIATION,
                 selected?.interpretation?.name ?: BpmInterpretation.NORMAL.name,
                 selected?.incomingSpeed, selected?.effectiveIncomingBpm, pitchPreserved = true),
             tempoInterpretation = selected?.interpretation?.name ?: BpmInterpretation.NORMAL.name,

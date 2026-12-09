@@ -30,7 +30,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [25])
+@Config(application = Application::class, sdk = [29])
 class AutomixSettingsTest {
     @Test
     fun persistsAnalyzerSelectionWithExistingAsDefault() {

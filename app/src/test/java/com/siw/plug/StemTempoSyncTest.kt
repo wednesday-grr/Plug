@@ -29,7 +29,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [25])
+@Config(application = Application::class, sdk = [29])
 class StemTempoSyncTest {
     private fun effectiveBpm(incoming: Double, matched: Double, progress: Float) =
         incoming * AutomixMath.rampSpeed(matched.toFloat(), progress)
@@ -165,10 +165,10 @@ class StemTempoSyncTest {
         prefs.edit().putBoolean("automix_stem_transitions", true).commit()
         store.onPreferenceChanged("automix_stem_transitions")
         val locked = StemConflictPolicy.apply(store.settings.value)
-        assertFalse(locked.agcEnabled)
-        assertEquals(BassBoostSettings.OFF, locked.bassBoost)
+        assertTrue(locked.agcEnabled)
+        assertEquals(raw.bassBoost, locked.bassBoost)
         assertTrue(locked.additionalEffects.isEmpty())
-        assertEquals("smooth", locked.transitionStyle)
+        assertEquals("bass_swap", locked.transitionStyle)
         assertTrue(store.settings.value.agcEnabled && store.settings.value.additionalEffects.isNotEmpty())
         for (key in StemConflictPolicy.LOCKED_KEYS) {
             assertTrue(StemConflictPolicy.isLocked(key, true))
@@ -187,6 +187,7 @@ class StemTempoSyncTest {
     @Test fun compatibleStylesAreKeptWhileStemsOn() {
         assertEquals("exponential_fade", StemConflictPolicy.effectiveStyle("exponential_fade", true))
         assertEquals("smooth", StemConflictPolicy.effectiveStyle("auto", true))
+        assertEquals("loop_transition", StemConflictPolicy.effectiveStyle("loop_transition", true))
         assertEquals("auto", StemConflictPolicy.effectiveStyle("auto", false))
     }
 }

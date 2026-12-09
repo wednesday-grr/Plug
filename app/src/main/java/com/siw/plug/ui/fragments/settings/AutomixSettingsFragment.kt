@@ -33,8 +33,8 @@ class AutomixSettingsFragment : BasePreferenceFragment() {
         for (key in StemConflictPolicy.LOCKED_KEYS) {
             findPreference<Preference>(key)?.isEnabled = StemConflictPolicy.isEnabled(key, automix, stem)
         }
-        // Sliders follow their switch again once unlocked.
-        if (!stem && automix) {
+        // Bass Boost stays usable with stems (deck-only); its sliders follow their switch.
+        if (automix) {
             val boost = prefs.getBoolean("automix_bass_boost", false)
             findPreference<Preference>("automix_bass_boost_gain_db")?.isEnabled = boost
             findPreference<Preference>("automix_bass_boost_frequency_hz")?.isEnabled = boost

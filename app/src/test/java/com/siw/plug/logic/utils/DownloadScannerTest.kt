@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [28])
+@Config(application = Application::class, sdk = [29])
 class DownloadScannerTest {
     @get:Rule val folder = TemporaryFolder()
 

@@ -86,7 +86,7 @@ class StemWiringTest {
     fun stemsConflictWithDeckProcessorsButNotLoudnessMatching() {
         val effect = AutoMixEffect.INSTRUMENTAL_FADE
         for (other in listOf(
-            AutoMixEffect.BASS_BOOST, AutoMixEffect.AUTOMATIC_GAIN_CONTROL, AutoMixEffect.VINYL_BRAKE,
+            AutoMixEffect.VINYL_BRAKE,
             AutoMixEffect.ECHO, AutoMixEffect.BASS_SWAP, AutoMixEffect.LOOP_TRANSITION, AutoMixEffect.BEAT_LOOP,
             AutoMixEffect.TREMOLO_FADE,
         )) {
@@ -94,6 +94,10 @@ class StemWiringTest {
                 AutoMixEffectCompatibilityEvaluator.evaluate(effect, other).compatibility)
             assertEquals(other.id, EffectCompatibility.MUTUALLY_EXCLUSIVE,
                 AutoMixEffectCompatibilityEvaluator.evaluate(other, effect).compatibility)
+        }
+        for (other in listOf(AutoMixEffect.BASS_BOOST, AutoMixEffect.AUTOMATIC_GAIN_CONTROL)) {
+            assertEquals(other.id, EffectCompatibility.CONDITIONALLY_COMPATIBLE,
+                AutoMixEffectCompatibilityEvaluator.evaluate(effect, other).compatibility)
         }
         for (other in listOf(AutoMixEffect.LOUDNESS_MATCHING, AutoMixEffect.REPLAY_GAIN, AutoMixEffect.ENERGY_MATCHING)) {
             assertEquals(EffectCompatibility.COMPATIBLE,

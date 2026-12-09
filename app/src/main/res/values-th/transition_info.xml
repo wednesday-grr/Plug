@@ -53,6 +53,14 @@
     <string name="transition_info_energy">ความต่างพลังงานรวม</string>
     <string name="transition_info_tempo_stability">ความคงที่ของ Tempo</string>
     <string name="transition_info_analyzer_version">เวอร์ชันตัววิเคราะห์</string>
+    <string name="automix_analyzer_native_beatgrid">ตัววิเคราะห์ BeatGrid เนทีฟ (C++) v%1$d</string>
+    <string name="transition_info_pair">เพลงที่กำลังเล่น: %1$s · เพลงถัดไป: %2$s</string>
+    <string name="transition_info_key_same">คีย์เดียวกัน (%1$s → %2$s)</string>
+    <string name="transition_info_key_adjacent">คีย์ข้างเคียงที่เข้ากันได้ (%1$s → %2$s)</string>
+    <string name="transition_info_key_clash">คีย์ขัดกัน (%1$s → %2$s)</string>
+    <string name="transition_info_energy_value">%1$s LU (เพลงถัดไปลบเพลงที่กำลังเล่น)</string>
+    <string name="transition_info_stability_uniform">คงที่ กริดสม่ำเสมอ (ส่วนเบี่ยงเบน %1$s ms)</string>
+    <string name="transition_info_stability_adaptive">จังหวะแกว่ง กริดปรับตาม (ส่วนเบี่ยงเบน %1$s ms)</string>
     <string name="transition_info_warnings">คำเตือนจากการวิเคราะห์</string>
     <string name="transition_info_track_analysis">ข้อมูลวิเคราะห์เพลง</string>
     <string name="transition_info_current_track">เพลงปัจจุบัน</string>

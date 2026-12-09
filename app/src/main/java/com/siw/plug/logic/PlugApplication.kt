@@ -117,7 +117,8 @@ class PlugApplication : Application(), SingletonImageLoader.Factory,
         // disk read and write on first launch, but unavoidable as threads would race setDefaultNightMode
         val prefs = PreferenceManager.getDefaultSharedPreferences(this)
         val themeMode = prefs.getString("theme_mode", "0")
-        if (BuildConfig.DEBUG && !isColorOS()) {
+        // Opt in with `adb shell setprop debug.plug.strictmode 1`; the penaltyDialog/penaltyDeath policies break testing
+        if (BuildConfig.DEBUG && !isColorOS() && isStrictModeRequested()) {
             // Use StrictMode to find antipattern issues
             StrictMode.setThreadPolicy(
                 ThreadPolicy.Builder()
@@ -167,6 +168,11 @@ class PlugApplication : Application(), SingletonImageLoader.Factory,
                 .build()
         }
         android.util.Log.d(TAG, "PlugApplication.onCreate()")
+        // WorkManager setup touches disk; keep it off the main thread (StrictMode)
+        Thread {
+            runCatching { com.siw.plug.logic.utils.beatgrid.work.BeatGridAnalysisWorker.schedule(this) }
+                .onFailure { Log.w(TAG, "Could not schedule beat grid analysis", it) }
+        }.start()
         org.nift4.mediastorecompat.Log.setLogger(object : org.nift4.mediastorecompat.Log.Logger {
             override fun d(
                 tag: String,
@@ -399,6 +405,8 @@ class PlugApplication : Application(), SingletonImageLoader.Factory,
             return false
         }
     }
+
+    private fun isStrictModeRequested(): Boolean = getSystemProperty("debug.plug.strictmode") == "1"
 
     private fun isColorOS(): Boolean {
         val props = listOf(

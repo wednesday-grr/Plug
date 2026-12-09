@@ -70,6 +70,14 @@
     <string name="transition_info_energy">Overall energy difference</string>
     <string name="transition_info_tempo_stability">Tempo stability</string>
     <string name="transition_info_analyzer_version">Analyzer version</string>
+    <string name="automix_analyzer_native_beatgrid">Native BeatGrid analyzer (C++) v%1$d</string>
+    <string name="transition_info_pair">Outgoing: %1$s · Incoming: %2$s</string>
+    <string name="transition_info_key_same">Same key (%1$s → %2$s)</string>
+    <string name="transition_info_key_adjacent">Compatible, adjacent key (%1$s → %2$s)</string>
+    <string name="transition_info_key_clash">Key clash (%1$s → %2$s)</string>
+    <string name="transition_info_energy_value">%1$s LU (incoming minus outgoing)</string>
+    <string name="transition_info_stability_uniform">Stable, uniform grid (%1$s ms residual)</string>
+    <string name="transition_info_stability_adaptive">Drifting, adaptive grid (%1$s ms residual)</string>
     <string name="transition_info_warnings">Analysis warnings</string>
     <string name="transition_info_track_analysis">Track analysis</string>
     <string name="transition_info_current_track">Current track</string>

@@ -55,7 +55,7 @@ import org.robolectric.annotation.Config
 import uk.akane.libphonograph.items.EXTRA_MODIFIED_DATE
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [28])
+@Config(application = Application::class, sdk = [29])
 class AudioAnalysisSchedulerTest {
     private fun item(id: String): MediaItem = MediaItem.Builder().setMediaId(id)
         .setUri("content://media/track/$id")

@@ -22,9 +22,9 @@ class StemPlannerReasonTest {
 
     @Test
     fun lowOutgoingConfidenceShowsMeasuredValueAndThreshold() {
-        val plan = plan(ev(conf = 0.46f), ev())
+        val plan = plan(ev(conf = 0.2f), ev())
         assertEquals(StemPlanReason.BEAT_EVIDENCE_MISSING, plan.reason)
-        assertEquals("Skipped: Outgoing beat grid confidence 0.46 < 0.50 minimum", plan.detail)
+        assertEquals("Skipped: Outgoing beat grid confidence 0.20 < 0.30 minimum", plan.detail)
     }
 
     @Test
@@ -35,39 +35,39 @@ class StemPlannerReasonTest {
 
     @Test
     fun bothBeatProblemsAreListed() {
-        val plan = plan(ev(conf = 0.46f), ev(bpm = null, conf = null))
+        val plan = plan(ev(conf = 0.2f), ev(bpm = null, conf = null))
         assertEquals(
-            "Skipped: Outgoing beat grid confidence 0.46 < 0.50 minimum; " +
+            "Skipped: Outgoing beat grid confidence 0.20 < 0.30 minimum; " +
                 "Incoming beat grid analysis pending or unavailable", plan.detail,
         )
     }
 
     @Test
-    fun keyClashNamesBothKeys() {
+    fun keyClashIsNowAllowedAndNamed() {
         val plan = plan(ev(key = "10B"), ev(key = "7B"))
-        assertEquals(StemPlanReason.KEY_INCOMPATIBLE, plan.reason)
-        assertEquals("Skipped: Key clash (10B -> 7B)", plan.detail)
+        assertEquals(StemPlanReason.SELECTED, plan.reason)
+        assertTrue(plan.detail, "10B" in plan.detail && "7B" in plan.detail)
     }
 
     @Test
     fun loudnessAndTempoReasonsCarryNumbers() {
         val loud = plan(ev(lufs = -9.39), ev(lufs = -20.0))
         assertEquals(StemPlanReason.LOUDNESS_MISMATCH, loud.reason)
-        assertTrue(loud.detail, "10.61 LU > 6.00 LU maximum" in loud.detail && "-9.39" in loud.detail)
-        val tempo = plan(ev(bpm = 120.0), ev(bpm = 126.0))
+        assertTrue(loud.detail, "10.61 LU > 9.00 LU maximum" in loud.detail && "-9.39" in loud.detail)
+        val tempo = plan(ev(bpm = 120.0), ev(bpm = 130.0))
         assertEquals(StemPlanReason.TEMPO_MISMATCH, tempo.reason)
-        assertTrue(tempo.detail, "120.00 vs 126.00 BPM" in tempo.detail && "> 2.00%" in tempo.detail)
+        assertTrue(tempo.detail, "120.00 vs 130.00 BPM" in tempo.detail && "> 4.00%" in tempo.detail)
     }
 
     @Test
     fun theReportedLoudnessPairPassesTheLoudnessGate() {
-        val plan = plan(ev(lufs = -9.39, conf = 0.46f), ev(lufs = -4.98))
+        val plan = plan(ev(lufs = -9.39, conf = 0.2f), ev(lufs = -4.98))
         assertEquals(StemPlanReason.BEAT_EVIDENCE_MISSING, plan.reason)
     }
 
     @Test
     fun confidenceAtTheThresholdIsAccepted() {
-        assertEquals(StemPlanReason.SELECTED, plan(ev(conf = 0.5f), ev(conf = 0.5f)).reason)
+        assertEquals(StemPlanReason.SELECTED, plan(ev(conf = 0.3f), ev(conf = 0.3f)).reason)
     }
 
     @Test
