@@ -17,6 +17,8 @@ data class StemPlanInput(
     val energyDeltaDb: Double?,
     val deviceEligible: Boolean,
     val enabled: Boolean,
+    /** Playback speed applied to the incoming track (and its stems) at the start of the transition. */
+    val incomingSpeed: Double = 1.0,
 )
 
 enum class StemPlanReason {
@@ -35,9 +37,35 @@ object StemAutoMixPlanner {
     const val MIN_TRANSITION_MS = 4_000L
     const val MAX_LUFS_DELTA = 6.0
     const val MIN_BEAT_CONFIDENCE = 0.5f
-    /** Stem playback runs at 1.0x, so incoming tempo cannot be pitch-shifted to match: demand near-identical tempo. */
+    /** Residual tempo error after the incoming stems are time-stretched by the applied speed. */
     const val MAX_TEMPO_RATIO_ERROR = 0.02
+    /** Largest pitch-preserving stretch the stem player will apply (matches the deck beat-matching limit). */
+    const val MAX_STRETCH = 0.12
     const val ENERGY_RISE_DB = 3.0
+
+    /**
+     * Smallest relative BPM error between the outgoing tempo and the incoming tempo played at [speed], considering
+     * the normal, half-time and double-time readings of the incoming track. A speed outside [MAX_STRETCH] is
+     * never acceptable.
+     */
+    fun residualTempoError(outgoingBpm: Double, incomingBpm: Double, speed: Double): Double {
+        if (!speed.isFinite() || speed <= 0.0 || kotlin.math.abs(speed - 1.0) > MAX_STRETCH + 1e-9) return Double.MAX_VALUE
+        return doubleArrayOf(1.0, 0.5, 2.0).minOf { m -> kotlin.math.abs(outgoingBpm / (incomingBpm * m * speed) - 1.0) }
+    }
+
+    /** Pitch-preserving speed that makes the incoming track match [outgoingBpm], or null beyond [MAX_STRETCH]. */
+    fun matchingSpeed(outgoingBpm: Double, incomingBpm: Double): Double? =
+        doubleArrayOf(1.0, 0.5, 2.0).map { m -> outgoingBpm / (incomingBpm * m) }
+            .filter { kotlin.math.abs(it - 1.0) <= MAX_STRETCH }.minByOrNull { kotlin.math.abs(it - 1.0) }
+
+    private fun fmt(value: Double) = String.format(java.util.Locale.US, "%.2f", value)
+
+    private fun beatProblem(side: String, bpm: Double?, confidence: Float?): String? = when {
+        confidence == null || bpm == null -> "$side beat grid analysis pending or unavailable"
+        confidence < MIN_BEAT_CONFIDENCE ->
+            "$side beat grid confidence ${fmt(confidence.toDouble())} < ${fmt(MIN_BEAT_CONFIDENCE.toDouble())} minimum"
+        else -> null
+    }
 
     fun plan(input: StemPlanInput): StemPlan {
         if (!input.enabled) return StemPlan(null, StemPlanReason.DISABLED, "Stem AutoMix is off")
@@ -49,17 +77,28 @@ object StemAutoMixPlanner {
         val la = a.integratedLufs
         val lb = b.integratedLufs
         if (la == null || lb == null) return StemPlan(null, StemPlanReason.LOUDNESS_UNKNOWN, "BS.1770 loudness missing")
-        if (kotlin.math.abs(la - lb) > MAX_LUFS_DELTA) return StemPlan(null, StemPlanReason.LOUDNESS_MISMATCH, "Loudness differs by more than ${MAX_LUFS_DELTA} LU")
+        val loudnessDelta = kotlin.math.abs(la - lb)
+        if (loudnessDelta > MAX_LUFS_DELTA) return StemPlan(null, StemPlanReason.LOUDNESS_MISMATCH,
+            "Skipped: Loudness differs by ${fmt(loudnessDelta)} LU > ${fmt(MAX_LUFS_DELTA)} LU maximum " +
+                "(outgoing ${fmt(la)}, incoming ${fmt(lb)} LUFS)")
         val ba = a.bpm
         val bb = b.bpm
         val ca = a.beatGridConfidence
         val cb = b.beatGridConfidence
-        if (ba == null || bb == null || ca == null || cb == null || ca < MIN_BEAT_CONFIDENCE || cb < MIN_BEAT_CONFIDENCE) {
-            return StemPlan(null, StemPlanReason.BEAT_EVIDENCE_MISSING, "Beat grid unavailable or low confidence")
+        val beatProblems = listOfNotNull(
+            beatProblem("Outgoing", ba, ca),
+            beatProblem("Incoming", bb, cb),
+        )
+        if (beatProblems.isNotEmpty() || ba == null || bb == null || ca == null || cb == null) {
+            return StemPlan(null, StemPlanReason.BEAT_EVIDENCE_MISSING, "Skipped: " + beatProblems.joinToString("; "))
         }
-        if (kotlin.math.abs(ba / bb - 1.0) > MAX_TEMPO_RATIO_ERROR) return StemPlan(null, StemPlanReason.TEMPO_MISMATCH, "Tempos differ; stem player cannot time-stretch")
+        val tempoError = residualTempoError(ba, bb, input.incomingSpeed)
+        if (tempoError > MAX_TEMPO_RATIO_ERROR) return StemPlan(null, StemPlanReason.TEMPO_MISMATCH,
+            "Skipped: Tempo mismatch ${fmt(ba)} vs ${fmt(bb)} BPM at ${fmt(input.incomingSpeed)}x incoming speed " +
+                "(${fmt(tempoError * 100)}% > ${fmt(MAX_TEMPO_RATIO_ERROR * 100)}% maximum residual)")
         val relation = CamelotRelation.of(a.keyCamelot, b.keyCamelot)
-        if (relation == CamelotRelation.CLASH) return StemPlan(null, StemPlanReason.KEY_INCOMPATIBLE, "Keys clash")
+        if (relation == CamelotRelation.CLASH) return StemPlan(null, StemPlanReason.KEY_INCOMPATIBLE,
+            "Skipped: Key clash (${a.keyCamelot} -> ${b.keyCamelot})")
         val rise = input.energyDeltaDb
         val effect = when {
             rise != null && rise >= ENERGY_RISE_DB && relation != CamelotRelation.UNKNOWN -> StemEffect.INSTRUMENTAL_DROP

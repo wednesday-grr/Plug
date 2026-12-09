@@ -97,6 +97,20 @@ class LoudnessAndAgcTest {
     }
 
     @Test
+    fun matcherDeadbandBoundaryIsOneLoudnessUnit() {
+        val justInside = LoudnessMatcher.plan(TrackLoudness(measured(-14f)), TrackLoudness(measured(-14.9f)))
+        assertEquals(LoudnessMatchReason.WITHIN_DEADBAND, justInside.reason)
+        val atEdge = LoudnessMatcher.plan(TrackLoudness(measured(-14f)), TrackLoudness(measured(-13f)))
+        assertEquals(LoudnessMatchReason.APPLIED, atEdge.reason)
+        assertEquals(1f, atEdge.appliedCorrectionDb, 1e-4f)
+        val outside = LoudnessMatcher.plan(TrackLoudness(measured(-12f)), TrackLoudness(measured(-13.5f)))
+        assertEquals(LoudnessMatchReason.APPLIED, outside.reason)
+        assertEquals(1.5f, outside.appliedCorrectionDb, 1e-4f)
+        assertEquals(1f, outside.incomingGain, 0f)
+        assertEquals(10.0.pow(-1.5 / 20.0), outside.outgoingGain.toDouble(), 1e-4)
+    }
+
+    @Test
     fun matcherTreatsMissingLoudnessAsUnavailableNotZero() {
         val plan = LoudnessMatcher.plan(TrackLoudness(), TrackLoudness(measured(-10f)))
         assertEquals(LoudnessMatchReason.OUTGOING_UNAVAILABLE, plan.reason)

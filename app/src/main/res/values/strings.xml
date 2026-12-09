@@ -1561,7 +1561,11 @@ supporting local search. This string is displayed in the search bar when using G
     <string name="stem_status_failed">Separation failed</string>
 
     <string name="settings_stem_transitions">Stem transitions (experimental)</string>
-    <string name="settings_stem_transitions_summary">Mixes vocal and instrumental stems of both tracks in a transition when both are already separated. Falls back to the normal crossfade otherwise. Stems are separated in the background while a track is current or next.</string>
+    <string name="settings_stem_transitions_summary">Mixes vocal and instrumental stems of both tracks in a transition when both are already separated. Tempo differences are matched with pitch-preserving time-stretch. Falls back to the normal crossfade otherwise. Stems are separated in the background while a track is current or next.</string>
+    <string name="settings_stem_transitions_warning">While AI Stem Transitions is enabled, conflicting EQ/gain effects (Bass Boost, AGC, Additional Effects) are locked and bypassed to prevent audio distortion and 4-source gain conflicts. Your saved settings are kept and restored when you turn this off.</string>
+    <string name="settings_stem_conflict_dialog_title">Some effects are now locked</string>
+    <string name="settings_automix_stem_lock_notice_title">Locked by stem transitions</string>
+    <string name="settings_automix_stem_lock_notice">Bass boost, automatic gain control, additional effects and the transition style are locked and bypassed while Stem transitions is on. Your saved choices are restored when it is turned off.</string>
     <string name="settings_stem_model">Stem separation model</string>
     <string name="settings_stem_model_missing">Spleeter 2-stem is not installed. Tap to download %1$s over the network (MIT upstream; SHA-256 verified).</string>
     <string name="settings_stem_model_installed">Spleeter 2-stem installed (%1$s). Tap to remove.</string>

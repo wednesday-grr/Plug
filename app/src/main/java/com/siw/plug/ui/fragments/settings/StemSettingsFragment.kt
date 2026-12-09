@@ -8,6 +8,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.siw.plug.R
+import com.siw.plug.logic.utils.automix.StemConflictPolicy
 import com.siw.plug.logic.utils.automix.stems.StemCache
 import com.siw.plug.logic.utils.automix.stems.StemSeparation
 import com.siw.plug.ui.fragments.BasePreferenceFragment
@@ -35,12 +36,28 @@ class StemSettingsFragment : BasePreferenceFragment() {
 
     // Preference dependencies cannot span screens, so the AutoMix master switch is tracked manually.
     private fun updateStemSwitchEnabled() {
-        val automixEnabled = preferenceScreen.sharedPreferences?.getBoolean("automix_enabled", false) ?: false
-        findPreference<Preference>("automix_stem_transitions")?.isEnabled = automixEnabled
+        val prefs = preferenceScreen.sharedPreferences
+        val automixEnabled = prefs?.getBoolean("automix_enabled", false) ?: false
+        val stem = findPreference<Preference>("automix_stem_transitions") ?: return
+        stem.isEnabled = automixEnabled
+        val warning = prefs?.getBoolean(StemConflictPolicy.STEM_TRANSITIONS_KEY, false) == true
+        stem.summary = if (warning) {
+            getString(R.string.settings_stem_transitions_summary) + "\n\n" + getString(R.string.settings_stem_transitions_warning)
+        } else getString(R.string.settings_stem_transitions_summary)
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
         if (key == "automix_enabled") updateStemSwitchEnabled()
+        if (key == StemConflictPolicy.STEM_TRANSITIONS_KEY) {
+            updateStemSwitchEnabled()
+            if (sharedPreferences?.getBoolean(key, false) == true) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.settings_stem_conflict_dialog_title)
+                    .setMessage(R.string.settings_stem_transitions_warning)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            }
+        }
     }
 
     override fun onResume() {

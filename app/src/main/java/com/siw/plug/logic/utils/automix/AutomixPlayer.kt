@@ -176,9 +176,8 @@ class AutomixPlayer private constructor(
         private const val TICK_MS = 25L
         private const val END_MARGIN_MS = 150L
         private const val STEM_HANDOFF_WAIT_MS = 600L
-        private const val STEM_MAX_TEMPO_DEVIATION = 0.01f
         private const val STEM_REQUEST_INTERVAL_MS = 30_000L
-        private val STEM_SMOOTH_STYLES = setOf("smooth", "fade", "exponential_fade", "s_curve_fade")
+        private val STEM_SMOOTH_STYLES = StemConflictPolicy.COMPATIBLE_STYLES
         private const val VINYL_BRAKE_DURATION_MS = 1000L
         private const val VINYL_BRAKE_MIN_SPEED = 0.15f
         private const val ECHO_OUT_WET_MIX = 0.65f
@@ -708,6 +707,15 @@ class AutomixPlayer private constructor(
             "high_pass_intro", "reverb_tail", "tremolo_fade", "fade", "rise", "loop_transition",
             "exponential_fade", "s_curve_fade"
         ))
+        // Stem mode bypasses conflicting effects at runtime; the stored preferences stay untouched.
+        @Suppress("NAME_SHADOWING")
+        val transitionStyle = StemConflictPolicy.effectiveStyle(transitionStyle, stemTransitionsEnabled)
+        @Suppress("NAME_SHADOWING")
+        val additionalEffects = if (stemTransitionsEnabled) emptySet() else additionalEffects
+        @Suppress("NAME_SHADOWING")
+        val agcEnabled = agcEnabled && !stemTransitionsEnabled
+        @Suppress("NAME_SHADOWING")
+        val bassBoost = if (stemTransitionsEnabled) BassBoostSettings.OFF else bassBoost
         if (this.enabled != enabled || this.beatmatchEnabled != beatmatchEnabled ||
             durationMs != durationSec * 1000L || this.transitionStyle != transitionStyle ||
             this.automaticDuration != automaticDuration || maxSkipMs != maxSkipSeconds * 1000L ||
@@ -1072,6 +1080,11 @@ class AutomixPlayer private constructor(
         ) else metadata
     }
 
+    private fun observedEdgeGrid(player: ExoPlayer, outgoing: Boolean): BeatPhaseAligner.Grid? {
+        val key = player.currentMediaItem?.let(AnalysisKey::from) ?: return null
+        return ObservedBeatGrid.edgeGrid(decks.analysisCache?.peekSelected(key)?.edgeAnalysis, outgoing)
+    }
+
     private fun cancelTransition() {
         if (isCrossfading) {
             mutableTransitionExplanation.value = null
@@ -1240,8 +1253,9 @@ class AutomixPlayer private constructor(
             result.seekPositionMs?.let(active::seekTo)
             return
         }
-        if (!enabled || nextItem == null) return
+        if (!enabled) return
         requestStems()
+        if (nextItem == null) return
         if (transition.phase == DeckTransition.Phase.FADING) {
             if (active.pauseAtEndOfMediaItems) {
                 cancelTransition()
@@ -1316,7 +1330,7 @@ class AutomixPlayer private constructor(
                     activeGain *= modulation
                 }
                 standby.playbackParameters = PlaybackParameters(
-                    if (stemEffect != null) 1f else AutomixMath.rampSpeed(matchedSpeed, progress),
+                    AutomixMath.rampSpeed(matchedSpeed, progress),
                     active.playbackParameters.pitch
                 )
             }
@@ -1366,6 +1380,8 @@ class AutomixPlayer private constructor(
             ?: BeatPhaseAligner.estimate(outBpm, outgoingSamples.toList())
         val incomingGrid = incoming.beatGrid?.takeIf { it.confidence >= 0.8f }
             ?: BeatPhaseAligner.estimate(inBpm, incomingSamples.toList())
+        val observedOutgoingGrid = ObservedBeatGrid.best(outgoingGrid, observedEdgeGrid(active, true))
+        val observedIncomingGrid = ObservedBeatGrid.best(incomingGrid, observedEdgeGrid(standby, false))
         bpmMatchEvaluation = BpmMatchEvaluator.evaluate(
             outBpm, inBpm, outgoingGrid, incomingGrid,
             active.currentPosition.toDouble(), standby.currentPosition.toDouble(),
@@ -1479,7 +1495,7 @@ class AutomixPlayer private constructor(
             activeTransitionBeatmatched = alignment != null
             pendingBeatmatchExplanation = if (beatmatchEnabled && !vinylBrakeTransition) {
                 TransitionExplanationEngine.explainBeatmatch(
-                    alignment != null, outBpm, inBpm, outgoingGrid, incomingGrid,
+                    alignment != null, outBpm, inBpm, observedOutgoingGrid, observedIncomingGrid,
                     bpmMatchEvaluation,
                 )
             } else null
@@ -1502,9 +1518,9 @@ class AutomixPlayer private constructor(
             nextItem = null
             return
         }
-        val stemDecision = decideStemTransition(fadeDuration, outgoing, incoming, outgoingGrid?.confidence, incomingGrid?.confidence)
+        val stemDecision = decideStemTransition(fadeDuration, outgoing, incoming, observedOutgoingGrid, observedIncomingGrid)
         standby.playbackParameters = PlaybackParameters(
-            if (vinylBrakeTransition || stemDecision?.effect != null) 1f else matchedSpeed,
+            if (vinylBrakeTransition) 1f else matchedSpeed,
             active.playbackParameters.pitch
         )
         activeEffectPlan = TransitionEffectPlan.create(activeTransitionStyle, additionalEffects, effectIntensity / 100f)
@@ -1552,8 +1568,8 @@ class AutomixPlayer private constructor(
                 analyzer = decks.analysisCache?.selectedAnalyzer,
                 outgoingBpm = outBpm,
                 incomingBpm = inBpm,
-                outgoingGridConfidence = outgoingGrid?.confidence,
-                incomingGridConfidence = incomingGrid?.confidence,
+                outgoingGridConfidence = observedOutgoingGrid?.confidence,
+                incomingGridConfidence = observedIncomingGrid?.confidence,
                 outgoingKey = outgoing.camelotKey,
                 incomingKey = incoming.camelotKey,
                 outgoingVocalEnergy = outgoing.vocalEnergy,
@@ -1997,8 +2013,8 @@ class AutomixPlayer private constructor(
         fadeDuration: Long,
         outgoing: ResolvedTrackAudioMetadata,
         incoming: ResolvedTrackAudioMetadata,
-        outgoingConfidence: Float?,
-        incomingConfidence: Float?,
+        outgoingGrid: BeatPhaseAligner.Grid?,
+        incomingGrid: BeatPhaseAligner.Grid?,
     ): StemDecision? {
         if (!stemTransitionsEnabled) return null
         fun skipped(detail: String) = StemDecision(null, EffectSelectionExplanation(
@@ -2016,9 +2032,6 @@ class AutomixPlayer private constructor(
         if (agcEnabled || bassBoost.enabled) {
             return skipped("AGC or Bass Boost runs on the decks only, so stems would sound different.")
         }
-        if (kotlin.math.abs(matchedSpeed - 1f) > STEM_MAX_TEMPO_DEVIATION) {
-            return skipped("Beatmatch tempo change exceeds what unshifted stems can follow.")
-        }
         val outgoingEntry = source.readyEntry(outgoingItem.mediaId)
         val incomingEntry = source.readyEntry(incomingItem.mediaId)
         val energy = decks.analysisCache?.let { cache ->
@@ -2031,13 +2044,14 @@ class AutomixPlayer private constructor(
         }?.differenceDb?.toDouble()
         val plan = StemAutoMixPlanner.plan(StemPlanInput(
             outgoing = StemTrackEvidence(outgoingEntry != null, measuredLufs(outgoingItem),
-                outgoing.bpm?.toDouble(), outgoingConfidence, outgoing.camelotKey),
+                (ObservedBeatGrid.bpm(outgoingGrid) ?: outgoing.bpm)?.toDouble(), outgoingGrid?.confidence, outgoing.camelotKey),
             incoming = StemTrackEvidence(incomingEntry != null, measuredLufs(incomingItem),
-                incoming.bpm?.toDouble(), incomingConfidence, incoming.camelotKey),
+                (ObservedBeatGrid.bpm(incomingGrid) ?: incoming.bpm)?.toDouble(), incomingGrid?.confidence, incoming.camelotKey),
             transitionMs = fadeDuration,
             energyDeltaDb = energy,
             deviceEligible = source.deviceEligible,
             enabled = true,
+            incomingSpeed = matchedSpeed.toDouble(),
         ))
         val effect = plan.effect
         if (effect == null || outgoingEntry == null || incomingEntry == null) return skipped(plan.detail)
@@ -2087,6 +2101,7 @@ class AutomixPlayer private constructor(
                 incomingStartFrame = standby.currentPosition * StemMath.SAMPLE_RATE / 1000L,
                 durationFrames = durationFrames,
                 progressAtSampleFrames = progressFrames,
+                incomingSpeed = { p -> AutomixMath.rampSpeed(matchedSpeed, p) },
                 outgoingTrim = { p ->
                     outgoingReplayGain * (plan?.let { LoudnessMatcher.outgoingTrim(it.outgoingGain, p) } ?: 1f)
                 },

@@ -16,6 +16,23 @@ class StemPcmReader(file: File) : Closeable {
 
     /** Fills [out] with [frames] stereo float frames in [-1, 1]; returns frames of real data read (rest is zero). */
     fun read(out: FloatArray, frames: Int): Int {
+        val readFrames = fillBytes(frames)
+        for (i in 0 until readFrames * 2) out[i] = pcmAt(i) / 32768f
+        out.fill(0f, readFrames * 2, frames * 2)
+        return readFrames
+    }
+
+    /** Same as [read] but yields raw 16-bit samples, avoiding a float round trip for the time-stretcher. */
+    fun readPcm16(out: ShortArray, frames: Int): Int {
+        val readFrames = fillBytes(frames)
+        for (i in 0 until readFrames * 2) out[i] = pcmAt(i)
+        out.fill(0, readFrames * 2, frames * 2)
+        return readFrames
+    }
+
+    private fun pcmAt(i: Int): Short = (((bytes[i * 2 + 1].toInt()) shl 8) or (bytes[i * 2].toInt() and 0xFF)).toShort()
+
+    private fun fillBytes(frames: Int): Int {
         if (bytes.size < frames * BYTES_PER_FRAME) bytes = ByteArray(frames * BYTES_PER_FRAME)
         var got = 0
         val want = frames * BYTES_PER_FRAME
@@ -24,14 +41,7 @@ class StemPcmReader(file: File) : Closeable {
             if (n <= 0) break
             got += n
         }
-        val readFrames = got / BYTES_PER_FRAME
-        for (i in 0 until readFrames * 2) {
-            val lo = bytes[i * 2].toInt() and 0xFF
-            val hi = bytes[i * 2 + 1].toInt()
-            out[i] = ((hi shl 8) or lo).toShort() / 32768f
-        }
-        out.fill(0f, readFrames * 2, frames * 2)
-        return readFrames
+        return got / BYTES_PER_FRAME
     }
 
     override fun close() = raf.close()

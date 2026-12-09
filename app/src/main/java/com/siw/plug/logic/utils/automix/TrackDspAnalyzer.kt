@@ -44,9 +44,19 @@ data class TrackBeatAnalysis(val analysis: TrackAnalysis, val tracking: BeatTrac
 /** Offline analysis; beat grids describe only the analyzed window, not a bar or a whole song. */
 object TrackDspAnalyzer {
     const val SAMPLE_RATE = 11025
-    const val BEAT_ANALYSIS_CONFIG_VERSION = "track-dsp-beat-config-v3-observation-regions"
+    const val BEAT_ANALYSIS_CONFIG_VERSION = "track-dsp-beat-config-v4-multiband-tempo"
     private const val FFT_SIZE = 2048
     private const val HOP = 256
+    private const val BAND_COUNT = 3
+    /** FFT bins are 5.4 Hz wide: below about 260 Hz is kick and bass, below about 1.4 kHz snare body and mids. */
+    private const val LOW_BAND_END_BIN = 48
+    private const val MID_BAND_END_BIN = 256
+    private val BAND_WEIGHTS = doubleArrayOf(1.0, 1.0, 0.6)
+    private const val HARMONICS = 4
+    private val HARMONIC_WEIGHTS = doubleArrayOf(1.0, 0.5, 0.5, 0.25)
+    private const val PREFERRED_MIN_BPM = 90.0
+    private const val PREFERRED_MAX_BPM = 170.0
+    private const val PRIOR_SIGMA_OCTAVES = 0.25
     private val major = doubleArrayOf(6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)
     private val minor = doubleArrayOf(6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17)
     private val notes = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
@@ -78,6 +88,8 @@ object TrackDspAnalyzer {
             }
         val count = 1 + (samples.size - FFT_SIZE) / HOP
         val flux = DoubleArray(count)
+        // Low, mid and high band flux: a full-band sum lets dense hi-hats and noise swamp the kick and snare.
+        val bandFlux = Array(BAND_COUNT) { DoubleArray(count) }
         val chroma = DoubleArray(12)
         var vocalBandEnergy = 0.0
         var analyzedBandEnergy = 0.0
@@ -96,7 +108,9 @@ object TrackDspAnalyzer {
             for (bin in 8 until FFT_SIZE / 2) {
                 val magnitude = hypot(real[bin], imag[bin])
                 val compressed = ln(1.0 + magnitude)
-                flux[frame] += (compressed - previous[bin]).coerceAtLeast(0.0)
+                val rise = (compressed - previous[bin]).coerceAtLeast(0.0)
+                flux[frame] += rise
+                bandFlux[if (bin < LOW_BAND_END_BIN) 0 else if (bin < MID_BAND_END_BIN) 1 else 2][frame] += rise
                 previous[bin] = compressed
                 val hz = bin.toDouble() * SAMPLE_RATE / FFT_SIZE
                 if (hz in 80.0..8000.0) {
@@ -112,7 +126,7 @@ object TrackDspAnalyzer {
                 }
             }
         }
-        val tempo = tempo(flux, startMs)
+        val tempo = tempo(tempoEnvelope(bandFlux), startMs)
         val key = detectKey(chroma)
         val vocalEnergy = if (analyzedBandEnergy > 0.0) {
             (vocalBandEnergy / analyzedBandEnergy).toFloat().coerceIn(0f, 1f)
@@ -132,6 +146,18 @@ object TrackDspAnalyzer {
         return analysis to tracking
     }
 
+    /** Each band is scaled by its own mean so that every band contributes comparably, then weighted by rhythmic value. */
+    private fun tempoEnvelope(bands: Array<DoubleArray>): DoubleArray {
+        val combined = DoubleArray(bands[0].size)
+        for ((index, band) in bands.withIndex()) {
+            val mean = band.average()
+            if (mean < 1e-9) continue
+            val weight = BAND_WEIGHTS[index] / mean
+            for (i in band.indices) combined[i] += band[i] * weight
+        }
+        return combined
+    }
+
     private fun tempo(envelope: DoubleArray, startMs: Long): Triple<Float, Double, Float>? {
         // Remove the slowly varying background so sustained notes don't dominate autocorrelation.
         val onset = DoubleArray(envelope.size)
@@ -144,8 +170,10 @@ object TrackDspAnalyzer {
         val framesPerSecond = SAMPLE_RATE.toDouble() / HOP
         val minLag = (framesPerSecond * 60 / 185).toInt()
         val maxLag = (framesPerSecond * 60 / 65).toInt()
-        val correlations = DoubleArray(maxLag + 1)
-        for (lag in minLag..maxLag) {
+        val reach = minOf(maxLag * HARMONICS, onset.size / 2)
+        if (reach <= maxLag) return null
+        val correlations = DoubleArray(reach + 1)
+        for (lag in minLag..reach) {
             var dot = 0.0
             var left = 0.0
             var right = 0.0
@@ -156,10 +184,19 @@ object TrackDspAnalyzer {
             }
             if (left > 0 && right > 0) correlations[lag] = dot / sqrt(left * right)
         }
+        // A real pulse repeats at every multiple of its period, so score the lag by its harmonics and
+        // lightly prefer a musical tempo to settle half/double ambiguity.
         val lag = (minLag..maxLag).maxByOrNull { candidate ->
-            correlations[candidate] +
-                (if (candidate * 2 <= maxLag) 0.35 * correlations[candidate * 2] else 0.0) +
-                (if (candidate / 2 >= minLag) 0.15 * correlations[candidate / 2] else 0.0)
+            var sum = 0.0
+            var weights = 0.0
+            for (k in 1..HARMONICS) {
+                if (candidate * k > reach) break
+                sum += HARMONIC_WEIGHTS[k - 1] * correlations[candidate * k]
+                weights += HARMONIC_WEIGHTS[k - 1]
+            }
+            val bpm = 60 * framesPerSecond / candidate
+            val octavesOutside = maxOf(0.0, ln(PREFERRED_MIN_BPM / bpm), ln(bpm / PREFERRED_MAX_BPM)) / ln(2.0)
+            sum / weights * kotlin.math.exp(-0.5 * octavesOutside * octavesOutside / (PRIOR_SIGMA_OCTAVES * PRIOR_SIGMA_OCTAVES))
         } ?: return null
         val confidence = correlations[lag].toFloat().coerceIn(0f, 1f)
         if (confidence < 0.12f) return null

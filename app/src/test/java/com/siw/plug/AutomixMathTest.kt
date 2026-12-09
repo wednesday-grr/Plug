@@ -61,13 +61,13 @@ class AutomixMathTest {
     fun matchesOnlyValidTemposWithinThreshold() {
         assertEquals(1.1f, AutomixMath.tempoRatio(110f, 100f)!!, 0.000001f)
         assertEquals(0.9f, AutomixMath.tempoRatio(90f, 100f)!!, 0.000001f)
-        assertEquals(1.15f, AutomixMath.tempoRatio(115f, 100f)!!, 0.000001f)
-        assertEquals(0.85f, AutomixMath.tempoRatio(85f, 100f)!!, 0.000001f)
+        assertEquals(1.11f, AutomixMath.tempoRatio(111f, 100f)!!, 0.000001f)
+        assertEquals(0.89f, AutomixMath.tempoRatio(89f, 100f)!!, 0.000001f)
         assertNull(AutomixMath.tempoRatio(null, 100f))
         assertNull(AutomixMath.tempoRatio(Float.NaN, 100f))
         assertNull(AutomixMath.tempoRatio(100f, 0f))
-        assertNull(AutomixMath.tempoRatio(116f, 100f))
-        assertNull(AutomixMath.tempoRatio(84f, 100f))
+        assertNull(AutomixMath.tempoRatio(113f, 100f))
+        assertNull(AutomixMath.tempoRatio(87f, 100f))
         assertThrows(IllegalArgumentException::class.java) {
             AutomixMath.tempoRatio(100f, 100f, Float.NaN)
         }

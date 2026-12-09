@@ -48,7 +48,7 @@ data class AnalysisKey(
     }
 }
 
-class TrackAnalysisCache(context: Context) : SQLiteOpenHelper(context, "track_analysis.db", null, 8) {
+class TrackAnalysisCache(context: Context) : SQLiteOpenHelper(context, "track_analysis.db", null, 9) {
     private val memory = ConcurrentHashMap<AnalysisKey, TrackAnalysis>()
     private val loudnessMemory = ConcurrentHashMap<AnalysisKey, MeasuredLoudness>()
     private val beatGridMemory = ConcurrentHashMap<AnalysisKey, BeatGridCacheRecord>()
@@ -155,6 +155,9 @@ class TrackAnalysisCache(context: Context) : SQLiteOpenHelper(context, "track_an
         if (oldVersion < 6 && newVersion >= 6) createBeatGridTable(db)
         if (oldVersion < 7 && newVersion >= 7) createLoudnessTable(db)
         if (oldVersion < 8 && newVersion >= 8) createEnergyTable(db)
+        // v9: multi-band tempo tracking changed BPM, phase and confidence, so earlier "existing" results are stale.
+        // Loudness, energy and Essentia rows are unaffected; the analysis is regenerated in the background.
+        if (oldVersion < 9 && newVersion >= 9) db.execSQL("UPDATE analysis SET edge_duration = NULL WHERE analyzer = 'existing'")
     }
 
     fun peekEnergy(key: AnalysisKey): TrackEnergy? = energyMemory[key.copy(analyzer = "existing")]

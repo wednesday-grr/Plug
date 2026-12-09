@@ -144,6 +144,7 @@ import com.siw.plug.logic.utils.SpicyLyricsResult
 import com.siw.plug.logic.utils.automix.AutomixOffloadPolicy
 import com.siw.plug.logic.utils.automix.AutomixPlayer
 import com.siw.plug.logic.utils.automix.AutomixSettingsStore
+import com.siw.plug.logic.utils.automix.AnalysisQueueOrder
 import com.siw.plug.logic.utils.automix.AudioAnalysisScheduler
 import com.siw.plug.logic.utils.automix.stems.ManagerStemTransitionSource
 import com.siw.plug.logic.utils.automix.stems.StemSeparation
@@ -2456,17 +2457,11 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
             val engine = endedWorkaroundPlayer?.exoPlayer
             if (engine != null) {
                 val order = engine.shuffleOrder
-                val queue = mutableListOf<MediaItem>()
-                val current = engine.currentMediaItemIndex
-                var index = if (engine.repeatMode == Player.REPEAT_MODE_ONE) current
-                    else engine.nextMediaItemIndex
-                val visited = mutableSetOf<Int>()
-                while (index in 0 until engine.mediaItemCount && visited.add(index)) {
-                    queue.add(engine.getMediaItemAt(index))
-                    index = if (engine.shuffleModeEnabled) order.getNextIndex(index) else index + 1
-                }
-                if (current in 0 until engine.mediaItemCount && visited.add(current))
-                    queue.add(engine.getMediaItemAt(current))
+                val queue = AnalysisQueueOrder.indices(
+                    engine.currentMediaItemIndex, engine.mediaItemCount,
+                    engine.repeatMode == Player.REPEAT_MODE_ONE
+                ) { index -> if (engine.shuffleModeEnabled) order.getNextIndex(index) else index + 1 }
+                    .map(engine::getMediaItemAt)
                 audioAnalysis.updateQueue(queue)
             }
         }

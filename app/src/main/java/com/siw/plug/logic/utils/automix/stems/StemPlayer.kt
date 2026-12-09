@@ -70,6 +70,7 @@ class StemPlayer(
         outgoingStartFrame: Long, incomingStartFrame: Long, durationFrames: Long,
         progressAtSampleFrames: Long = 0L, sampledAtNanos: Long = System.nanoTime(),
         outgoingTrim: (Float) -> Float = { 1f }, incomingTrim: (Float) -> Float = { 1f },
+        incomingSpeed: ((progress: Float) -> Float)? = null,
         onFinished: () -> Unit,
     ) {
         check(running.compareAndSet(false, true)) { "StemPlayer already running" }
@@ -84,14 +85,20 @@ class StemPlayer(
                 out.setVolume(volume)
                 val elapsedFrames = ((System.nanoTime() - sampledAtNanos).coerceAtLeast(0L) * StemMath.SAMPLE_RATE / 1_000_000_000L) +
                     SETUP_SLACK_FRAMES
-                readers[0].seekToFrame(outgoingStartFrame + elapsedFrames); readers[1].seekToFrame(outgoingStartFrame + elapsedFrames)
-                readers[2].seekToFrame(incomingStartFrame + elapsedFrames); readers[3].seekToFrame(incomingStartFrame + elapsedFrames)
                 val base = progressAtSampleFrames + elapsedFrames
+                val startSpeed = incomingSpeed?.invoke((base.toFloat() / durationFrames).coerceIn(0f, 1f)) ?: 1f
+                readers[0].seekToFrame(outgoingStartFrame + elapsedFrames); readers[1].seekToFrame(outgoingStartFrame + elapsedFrames)
+                // The incoming deck has been stretched, so it has advanced through the file faster than wall time.
+                val incomingFrame = incomingStartFrame + (elapsedFrames * startSpeed).toLong()
+                readers[2].seekToFrame(incomingFrame); readers[3].seekToFrame(incomingFrame)
                 val total = durationFrames - base
                 if (total <= 0) { running.set(false); onFinished(); return@Thread }
                 totalFrames = total
                 val sources = readers.map { r -> object : StemSource { override fun read(out: FloatArray, frames: Int) = r.read(out, frames) } }
-                val mixer = StemMixer(sources[0], sources[1], sources[2], sources[3]) { f ->
+                val stretcher = incomingSpeed?.let { speed ->
+                    StemTempoStretcher(readers[2], readers[3]) { f -> speed(((base + f).toFloat() / durationFrames).coerceIn(0f, 1f)) }
+                }
+                val mixer = StemMixer(sources[0], sources[1], stretcher?.vocals ?: sources[2], stretcher?.accompaniment ?: sources[3]) { f ->
                     val tf = base + f
                     val progress = (tf.toFloat() / durationFrames).coerceIn(0f, 1f)
                     val g = StemTransitionMath.gains(effect, progress)

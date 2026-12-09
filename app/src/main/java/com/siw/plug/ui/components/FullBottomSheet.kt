@@ -44,6 +44,7 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.SeekBar
@@ -313,6 +314,13 @@ class FullBottomSheet
     private val bottomSheetFullSeekBar: SeekBar
     private val bottomSheetFullSlider: Slider
     private val bottomSheetFullCoverFrame: MaterialCardView
+    // Portrait-only backdrop views; null in layouts that do not define them (e.g. landscape).
+    private val reflectionTop: ImageView?
+    private val reflectionBottom: ImageView?
+    private val reflectionScrimTop: View?
+    private val reflectionScrimBottom: View?
+    private var reflectionDisposable: Disposable? = null
+    private val timestampsShareRowWithDetails: Boolean
     val bottomSheetFullLyricView: LyricsView by lazy { (parent as ViewGroup).findViewById(R.id.lyric_frame)!! }
     private val progressDrawable: SquigglyProgress
     private var pqs: PlaylistQueueSheet? = null
@@ -341,11 +349,23 @@ class FullBottomSheet
         bottomSheetLyricButton = findViewById(R.id.lyrics)
         bottomSheetFullQualityDetails = findViewById(R.id.quality_details)
         bottomSheetTransitionInfoButton = findViewById(R.id.transition_info)
+        reflectionTop = findViewById(R.id.reflection_top)
+        reflectionBottom = findViewById(R.id.reflection_bottom)
+        reflectionScrimTop = findViewById(R.id.reflection_scrim_top)
+        reflectionScrimBottom = findViewById(R.id.reflection_scrim_bottom)
+        timestampsShareRowWithDetails =
+            bottomSheetFullQualityDetails.parent === bottomSheetFullPosition.parent
+        if (reflectionTop != null && reflectionBottom != null) {
+            // Let the backdrop draw under the system bars; insets are applied as padding.
+            clipToPadding = false
+            ReflectionBackdrop.installBlur(reflectionTop)
+            ReflectionBackdrop.installBlur(reflectionBottom)
+        }
         bottomSheetTransitionInfoButton?.setOnClickListener {
-            transitionInfoSheet?.dismiss()
-            transitionInfoSheet = AudioQualityInfoBottomSheet(wrappedContext ?: context, { instance }).also { sheet ->
-                sheet.show()
-            }
+            showTransitionInfo()
+        }
+        if (!Flags.FORMAT_INFO_DIALOG && !timestampsShareRowWithDetails) {
+            bottomSheetFullQualityDetails.setOnClickListener { showTransitionInfo() }
         }
         refreshSettings(null)
         prefs.registerOnSharedPreferenceChangeListener(this)
@@ -933,7 +953,57 @@ class FullBottomSheet
         djDisplayState.reset()
     }
 
+    private fun showTransitionInfo() {
+        transitionInfoSheet?.dismiss()
+        transitionInfoSheet = AudioQualityInfoBottomSheet(wrappedContext ?: context, { instance }).also { sheet ->
+            sheet.show()
+        }
+    }
+
+    override fun setBackgroundColor(color: Int) {
+        super.setBackgroundColor(color)
+        // The scrims fade the reflections into the sheet colour, which is also animated through here.
+        reflectionScrimTop?.background?.mutate()?.setTint(color)
+        reflectionScrimBottom?.background?.mutate()?.setTint(color)
+    }
+
+    private fun updateReflections(artworkUri: Any?) {
+        val top = reflectionTop ?: return
+        val bottom = reflectionBottom ?: return
+        reflectionDisposable?.dispose()
+        reflectionDisposable = null
+        if (artworkUri == null) {
+            clearReflections()
+            return
+        }
+        reflectionDisposable = context.imageLoader.enqueue(
+            ImageRequest.Builder(context).apply {
+                data(artworkUri)
+                size(ReflectionBackdrop.SOURCE_SIZE_PX, ReflectionBackdrop.SOURCE_SIZE_PX)
+                scale(Scale.FILL)
+                allowConversionToBitmap(true)
+                allowHardware(false)
+                target(onSuccess = { image ->
+                    val prepared = ReflectionBackdrop.prepare(image.asDrawable(context.resources))
+                    top.setImageDrawable(prepared)
+                    bottom.setImageDrawable(prepared)
+                }, onError = {
+                    clearReflections()
+                })
+            }.build()
+        )
+    }
+
+    private fun clearReflections() {
+        reflectionDisposable?.dispose()
+        reflectionDisposable = null
+        reflectionTop?.setImageDrawable(null)
+        reflectionBottom?.setImageDrawable(null)
+    }
+
     override fun onDetachedFromWindow() {
+        reflectionDisposable?.dispose()
+        reflectionDisposable = null
         onStop()
         handler?.removeCallbacks(formatUpdateRunnable)
         super.onDetachedFromWindow()
@@ -1078,7 +1148,8 @@ class FullBottomSheet
         }
         val target = if (!enableQualityInfo || player?.currentMediaItem == null) null
             else if (djStatusText != null || showDj) true else if (qualityInfo != null) false else null
-        val timestampsVisibility = if (target == true) View.INVISIBLE else View.VISIBLE
+        val timestampsVisibility =
+            if (target == true && timestampsShareRowWithDetails) View.INVISIBLE else View.VISIBLE
         bottomSheetFullPosition.visibility = timestampsVisibility
         bottomSheetFullDuration.visibility = timestampsVisibility
         if (target == true && djText.isEmpty()) {
@@ -1663,6 +1734,7 @@ class FullBottomSheet
                 scale(Scale.FILL)
                 error(R.drawable.ic_default_cover)
             }
+            updateReflections(mediaItem?.mediaMetadata?.artworkUri)
             if (DynamicColors.isDynamicColorAvailable() &&
                 prefs.getBooleanStrict("content_based_color", true)
             ) {
@@ -1679,6 +1751,7 @@ class FullBottomSheet
             updateDuration()
         } else {
             bottomSheetFullCover.dispose()
+            clearReflections()
         }
     }
 

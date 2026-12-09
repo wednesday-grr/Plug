@@ -23,7 +23,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 object AutomixMath {
-    const val DEFAULT_MAX_TEMPO_DEVIATION = 0.15f
+    const val DEFAULT_MAX_TEMPO_DEVIATION = 0.12f
     data class Volumes(val outgoing: Float, val incoming: Float)
 
     fun automaticDurationMs(bpm: Float?): Long {
