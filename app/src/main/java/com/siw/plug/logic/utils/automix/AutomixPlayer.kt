@@ -50,6 +50,9 @@ import com.siw.plug.logic.utils.automix.stems.StemMath
 import com.siw.plug.logic.utils.automix.stems.StemPlanInput
 import com.siw.plug.logic.utils.automix.stems.StemPlanReason
 import com.siw.plug.logic.utils.automix.stems.StemPlayer
+import com.siw.plug.logic.utils.automix.stems.StemRoute
+import com.siw.plug.logic.utils.automix.stems.StemRoutes
+import com.siw.plug.logic.utils.automix.stems.StemRouting
 import com.siw.plug.logic.utils.automix.stems.StemTrackEvidence
 import com.siw.plug.logic.utils.automix.stems.StemTransitionSource
 import kotlinx.coroutines.CoroutineScope
@@ -178,9 +181,10 @@ class AutomixPlayer private constructor(
         private const val END_MARGIN_MS = 150L
         private const val STEM_HANDOFF_WAIT_MS = 600L
         private const val STEM_REQUEST_INTERVAL_MS = 30_000L
-        private val STEM_SMOOTH_STYLES = StemConflictPolicy.COMPATIBLE_STYLES
         private const val VINYL_BRAKE_DURATION_MS = 1000L
         private const val VINYL_BRAKE_MIN_SPEED = 0.15f
+        private const val SPEED_DEADBAND = 0.005f
+        private const val SPEED_UPDATE_INTERVAL_MS = 280L
         private const val ECHO_OUT_WET_MIX = 0.65f
         private const val ECHO_OUT_DRY_MUTE_START = 0.65f
         private const val ECHO_OUT_FEEDBACK = 0.45f
@@ -312,6 +316,10 @@ class AutomixPlayer private constructor(
     private var bassBoost = BassBoostSettings.OFF
     private var energyMatchingEnabled = false
     private var stemTransitionsEnabled = false
+    private var stemVocalEffect = StemRouting.SAME
+    private var stemInstrumentalEffect = StemRouting.SAME
+    private var stemRoutes = StemRoutes.NONE
+    private var stemBpm = 120f
     private var minBeatGridConfidence = BeatGridConfidenceSetting.DEFAULT
     private val stemPlayer = StemPlayer({ AudioTrackStemOutput() }) { error -> handler.post { onStemFailed(error) } }
     private var stemEffect: StemEffect? = null
@@ -346,6 +354,22 @@ class AutomixPlayer private constructor(
     private var focusRequest: AudioFocusRequestCompat? = null
     private var released = false
     private var matchedSpeed = 1f
+    private var lastSpeedUpdateMs = 0L
+
+    /**
+     * Sonic flushes part of its buffers on every parameter change, so ramps are quantised: changes under
+     * [SPEED_DEADBAND] are ignored and updates are at least [SPEED_UPDATE_INTERVAL_MS] apart. The final value is always applied.
+     */
+    private fun applyStandbySpeed(target: Float, now: Long) {
+        val current = standby.playbackParameters.speed
+        val delta = kotlin.math.abs(current - target)
+        if (delta < 0.0001f) return
+        val isFinal = kotlin.math.abs(target - 1f) < 0.0001f || kotlin.math.abs(target - matchedSpeed) < 0.0001f
+        if (!isFinal && (delta < SPEED_DEADBAND || now - lastSpeedUpdateMs < SPEED_UPDATE_INTERVAL_MS)) return
+        if (isFinal && delta < SPEED_DEADBAND && now - lastSpeedUpdateMs < SPEED_UPDATE_INTERVAL_MS) return
+        lastSpeedUpdateMs = now
+        standby.playbackParameters = PlaybackParameters(target, standby.playbackParameters.pitch)
+    }
     var lastHandoffElapsedRealtimeMs: Long? = null
         private set
     private var pendingStartPositionMs: Long? = null
@@ -697,6 +721,8 @@ class AutomixPlayer private constructor(
         energyMatchingEnabled: Boolean = false,
         stemTransitionsEnabled: Boolean = false,
         minBeatGridConfidence: Float = BeatGridConfidenceSetting.DEFAULT,
+        stemVocalEffect: String = StemRouting.SAME,
+        stemInstrumentalEffect: String = StemRouting.SAME,
     ) {
         assertThread()
         require(minBeatGridConfidence in 0f..1f)
@@ -714,8 +740,6 @@ class AutomixPlayer private constructor(
         // Stem mode bypasses conflicting effects at runtime; the stored preferences stay untouched.
         @Suppress("NAME_SHADOWING")
         val transitionStyle = StemConflictPolicy.effectiveStyle(transitionStyle, stemTransitionsEnabled)
-        @Suppress("NAME_SHADOWING")
-        val additionalEffects = if (stemTransitionsEnabled) emptySet() else additionalEffects
 
         if (this.enabled != enabled || this.beatmatchEnabled != beatmatchEnabled ||
             durationMs != durationSec * 1000L || this.transitionStyle != transitionStyle ||
@@ -727,8 +751,11 @@ class AutomixPlayer private constructor(
             this.agcEnabled != agcEnabled ||
             this.energyMatchingEnabled != energyMatchingEnabled ||
             this.stemTransitionsEnabled != stemTransitionsEnabled ||
-            this.minBeatGridConfidence != minBeatGridConfidence
+            this.minBeatGridConfidence != minBeatGridConfidence ||
+            this.stemVocalEffect != stemVocalEffect || this.stemInstrumentalEffect != stemInstrumentalEffect
         ) cancelTransition()
+        this.stemVocalEffect = stemVocalEffect
+        this.stemInstrumentalEffect = stemInstrumentalEffect
         this.minBeatGridConfidence = minBeatGridConfidence
         if (this.stemTransitionsEnabled != stemTransitionsEnabled) stemPrefetched.clear()
         this.stemTransitionsEnabled = stemTransitionsEnabled
@@ -1313,21 +1340,15 @@ class AutomixPlayer private constructor(
             startStemPlayerIfDue(progress)
             applyEffectPlan(progress)
             if (vinylBrakeTransition) {
-                val brakeDuration = minOf(VINYL_BRAKE_DURATION_MS, activeFadeDurationMs)
-                    .coerceAtLeast(800L)
-                val brakeStart = ((activeFadeDurationMs - brakeDuration).toFloat() /
-                    activeFadeDurationMs).coerceIn(0f, 1f)
+                val brakeStart = vinylBrakeStart()
                 val brakeProgress = ((progress - brakeStart) / (1f - brakeStart))
                     .coerceIn(0f, 1f)
                 val outgoingSpeed = 1f + (VINYL_BRAKE_MIN_SPEED - 1f) * brakeProgress
                 activeGain = 1f - brakeProgress
                 standbyGain = 0f
-                active.playbackParameters = PlaybackParameters(
-                    outgoingSpeed, active.playbackParameters.pitch
-                )
-                standby.playbackParameters = PlaybackParameters(
-                    1f, active.playbackParameters.pitch
-                )
+                if (kotlin.math.abs(active.playbackParameters.speed - outgoingSpeed) >= SPEED_DEADBAND) {
+                    active.playbackParameters = PlaybackParameters(outgoingSpeed, active.playbackParameters.pitch)
+                }
             } else {
                 val gains = when (activeTransitionStyle) {
                     "fade" -> AutomixMath.Volumes(1f - progress, progress)
@@ -1351,14 +1372,11 @@ class AutomixPlayer private constructor(
                     )).toFloat()
                     activeGain *= modulation
                 }
-                standby.playbackParameters = PlaybackParameters(
-                    AutomixMath.rampSpeed(matchedSpeed, progress),
-                    active.playbackParameters.pitch
-                )
+                applyStandbySpeed(AutomixMath.rampSpeed(matchedSpeed, progress), now)
             }
             applyVolumes()
             updateEffectExecutionTelemetry()
-            if (progress >= 1f && stemPlayer.isRunning) {
+            if (progress >= 1f && stemPlayer.isRunning && !stemPlayer.mainDone) {
                 if (stemHandoffDeadlineMs == 0L) stemHandoffDeadlineMs = now + STEM_HANDOFF_WAIT_MS
                 if (now < stemHandoffDeadlineMs) return
                 fallBackFromStems("The stem player did not finish within the hand-over window.")
@@ -1753,7 +1771,7 @@ class AutomixPlayer private constructor(
         }
         transition.complete(now)
         releaseGainOwnership()
-        resetStemTransition()
+        resetStemTransition(keepTail = true)
         activeEffectPlan = TransitionEffectPlan.create("smooth", emptySet())
         decks.factoryA.djTransitionAudioProcessor.bypass()
         decks.factoryB.djTransitionAudioProcessor.bypass()
@@ -1833,7 +1851,7 @@ class AutomixPlayer private constructor(
                 standby.isPlaying && kotlin.math.abs(
                     standby.playbackParameters.speed -
                         AutomixMath.rampSpeed(matchedSpeed, transitionProgress)
-                ) < 0.0001f
+                ) < SPEED_DEADBAND + 0.02f
             val envelopeEffect = effect.effectId == "crossfade" ||
                 (effect.effectId == AutoMixEffect.LOUDNESS_MATCHING.id && loudnessPlan?.applied == true) ||
                 (effect.effectId == activeTransitionStyle &&
@@ -2068,9 +2086,6 @@ class AutomixPlayer private constructor(
         val outgoingItem = active.currentMediaItem
         val incomingItem = standby.currentMediaItem
         if (outgoingItem == null || incomingItem == null) return skipped("Track identity unavailable.")
-        if (activeTransitionStyle !in STEM_SMOOTH_STYLES) {
-            return skipped("Transition style \"$activeTransitionStyle\" needs deck processing that stems bypass.")
-        }
         val outgoingEntry = source.readyEntry(outgoingItem.mediaId)
         val incomingEntry = source.readyEntry(incomingItem.mediaId)
         val energy = decks.analysisCache?.let { cache ->
@@ -2091,6 +2106,7 @@ class AutomixPlayer private constructor(
             deviceEligible = source.deviceEligible,
             enabled = true,
             incomingSpeed = matchedSpeed.toDouble(),
+            vinylBrake = vinylBrakeTransition,
         ))
         val effect = plan.effect
         if (effect == null || outgoingEntry == null || incomingEntry == null) return skipped(plan.detail)
@@ -2100,11 +2116,22 @@ class AutomixPlayer private constructor(
             else -> AutoMixEffect.CROSSFADE
         }
         val stemAutoMixEffect = checkNotNull(AutoMixEffect.fromId(effect.id))
-        val arbitration = AutoMixEffectArbitrator.evaluate(listOf(baseFade, stemAutoMixEffect))
+        val routes = if (vinylBrakeTransition) StemRoutes.NONE else StemRouting.resolve(
+            activeTransitionStyle, additionalEffects, stemVocalEffect, stemInstrumentalEffect,
+        )
+        val requested = if (effect == StemEffect.VINYL_BRAKE) listOf(stemAutoMixEffect) else {
+            val loop = if (activeTransitionStyle == "loop_transition") listOf(AutoMixEffect.LOOP_TRANSITION) else emptyList()
+            val routed = listOf(routes.vocal, routes.instrumental).distinct().filter { it != StemRoute.NONE }
+                .mapNotNull { AutoMixEffect.fromId(it.id) }
+            listOf(baseFade, stemAutoMixEffect) + loop + routed
+        }
+        val arbitration = AutoMixEffectArbitrator.evaluate(requested)
         if (arbitration.any { it.state == EffectLifecycleState.REJECTED || it.state == EffectLifecycleState.UNAVAILABLE }) {
             return skipped("Effect arbitration rejected the stem transition.")
         }
         stemEffect = effect
+        stemRoutes = routes
+        stemBpm = (ObservedBeatGrid.bpm(outgoingGrid) ?: outgoing.bpm)?.takeIf { it.isFinite() } ?: 120f
         stemEntries = outgoingEntry to incomingEntry
         stemStarted = false
         stemFellBack = false
@@ -2117,6 +2144,11 @@ class AutomixPlayer private constructor(
             effect.id, EffectSelectionStatus.SELECTED, listOf(EffectDecisionReason.STEM_TRANSITION_APPLIED),
             EffectExecutionStatus.PLANNED, executionDetail = plan.detail,
         ))
+    }
+
+    private fun vinylBrakeStart(): Float {
+        val brakeDuration = minOf(VINYL_BRAKE_DURATION_MS, activeFadeDurationMs).coerceAtLeast(800L)
+        return ((activeFadeDurationMs - brakeDuration).toFloat() / activeFadeDurationMs).coerceIn(0f, 1f)
     }
 
     private fun startStemPlayerIfDue(progress: Float) {
@@ -2141,6 +2173,8 @@ class AutomixPlayer private constructor(
                 durationFrames = durationFrames,
                 progressAtSampleFrames = progressFrames,
                 incomingSpeed = { p -> AutomixMath.rampSpeed(matchedSpeed, p) },
+                routes = stemRoutes, bpm = stemBpm, effectIntensity = effectIntensity / 100f,
+                brakeStart = vinylBrakeStart(),
                 outgoingTrim = { p ->
                     outgoingReplayGain * (plan?.let { LoudnessMatcher.outgoingTrim(it.outgoingGain, p) } ?: 1f)
                 },
@@ -2172,8 +2206,9 @@ class AutomixPlayer private constructor(
         applyVolumes()
     }
 
-    private fun resetStemTransition() {
-        stemPlayer.stop()
+    private fun resetStemTransition(keepTail: Boolean = false) {
+        if (keepTail) stemPlayer.stopUnlessTail() else stemPlayer.stop()
+        stemRoutes = StemRoutes.NONE
         stemEffect = null
         stemEntries = null
         stemStarted = false

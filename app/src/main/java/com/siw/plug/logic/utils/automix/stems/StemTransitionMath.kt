@@ -9,6 +9,8 @@ enum class StemEffect(val id: String) {
     INSTRUMENTAL_FADE("instrumental_fade"),
     VOCAL_TO_INSTRUMENTAL("vocal_to_instrumental"),
     INSTRUMENTAL_TO_VOCAL("instrumental_to_vocal"),
+    /** Outgoing stems slow to a stop in lockstep; the incoming deck takes over at the end. */
+    VINYL_BRAKE("vinyl_brake"),
 }
 
 /** Linear gains of the four sources in a stem transition. */
@@ -33,9 +35,31 @@ object StemTransitionMath {
     /** Where in the transition the instrumental drop lands. */
     const val DROP_POINT = 0.75f
 
-    fun gains(effect: StemEffect, progress: Float): StemGains {
+    /** Level trim (-3.5 dB) applied to the summed stems while per-stem effects run, easing in over the edge ramps. */
+    const val HEADROOM_TRIM = 0.66834f
+    const val DEFAULT_BRAKE_START = 0.8f
+    const val BRAKE_MIN_RATE = 0.15f
+
+    /** 0 until [brakeStart], then 1 by the end of the transition. */
+    fun brakeProgress(progress: Float, brakeStart: Float): Float {
+        val start = brakeStart.coerceIn(0f, 0.99f)
+        return ((progress - start) / (1f - start)).coerceIn(0f, 1f)
+    }
+
+    /** Playback rate of the outgoing stems during a vinyl brake. */
+    fun brakeRate(progress: Float, brakeStart: Float): Float =
+        1f + (BRAKE_MIN_RATE - 1f) * brakeProgress(progress, brakeStart)
+
+    /** Summed-mix trim: unity at the transition edges, [HEADROOM_TRIM] in the middle. */
+    fun headroom(edgeFactor: Float): Float = 1f - (1f - HEADROOM_TRIM) * edgeFactor.coerceIn(0f, 1f)
+
+    fun gains(effect: StemEffect, progress: Float, brakeStart: Float = DEFAULT_BRAKE_START): StemGains {
         val p = progress.coerceIn(0f, 1f)
         return when (effect) {
+            StemEffect.VINYL_BRAKE -> {
+                val out = 1f - brakeProgress(p, brakeStart)
+                StemGains(aVocal = out, aInstrumental = out, bVocal = 0f, bInstrumental = 0f)
+            }
             // Outgoing vocal leaves first, both instrumentals cross over the whole transition, incoming vocal arrives last.
             StemEffect.INSTRUMENTAL_FADE -> StemGains(
                 aVocal = fadeOut(p, 0f, 0.4f), aInstrumental = fadeOut(p, 0f, 1f),

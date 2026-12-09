@@ -478,8 +478,19 @@ object AutoMixEffectCompatibilityEvaluator {
             AutoMixEffect.BEATMATCH, AutoMixEffect.BPM_MATCHING ->
                 result(first, second, EffectCompatibility.CONDITIONALLY_COMPATIBLE,
                     "Stems play at 1.0x, so only a start-phase alignment with a near-unity tempo ratio is compatible.")
+            AutoMixEffect.BASS_SWAP, AutoMixEffect.VOCAL_SWAP, AutoMixEffect.EQ_TRANSITION,
+            AutoMixEffect.FILTER_SWEEP, AutoMixEffect.HIGH_PASS_INTRO, AutoMixEffect.RISE,
+            AutoMixEffect.ECHO, AutoMixEffect.REVERB, AutoMixEffect.TREMOLO_FADE ->
+                result(first, second, EffectCompatibility.COMPATIBLE,
+                    "Rendered per stem by the allocation-free stem effect processors instead of the deck processors.")
+            AutoMixEffect.VINYL_BRAKE ->
+                result(first, second, EffectCompatibility.COMPATIBLE,
+                    "The outgoing stems follow the same brake rate curve in lockstep.")
+            AutoMixEffect.LOOP_TRANSITION, AutoMixEffect.BEAT_LOOP ->
+                result(first, second, EffectCompatibility.CONDITIONALLY_COMPATIBLE,
+                    "The stems start from the looping deck's position, so they follow the loop at deck-seek accuracy.")
             else -> result(first, second, EffectCompatibility.MUTUALLY_EXCLUSIVE,
-                "Stems bypass deck processors, tempo changes, loops and seeks, so this effect would not be heard or would desynchronise them.")
+                "Stems bypass tempo jumps and seeks, so this effect would desynchronise them.")
         }
     }
 

@@ -167,15 +167,10 @@ class StemTempoSyncTest {
         val locked = StemConflictPolicy.apply(store.settings.value)
         assertTrue(locked.agcEnabled)
         assertEquals(raw.bassBoost, locked.bassBoost)
-        assertTrue(locked.additionalEffects.isEmpty())
+        assertEquals(raw.additionalEffects, locked.additionalEffects)
         assertEquals("bass_swap", locked.transitionStyle)
         assertTrue(store.settings.value.agcEnabled && store.settings.value.additionalEffects.isNotEmpty())
-        for (key in StemConflictPolicy.LOCKED_KEYS) {
-            assertTrue(StemConflictPolicy.isLocked(key, true))
-            assertFalse(StemConflictPolicy.isEnabled(key, true, true))
-            assertTrue(StemConflictPolicy.isEnabled(key, true, false))
-            assertFalse(StemConflictPolicy.isEnabled(key, false, false))
-        }
+        assertTrue(StemConflictPolicy.LOCKED_KEYS.isEmpty())
 
         prefs.edit().putBoolean("automix_stem_transitions", false).commit()
         store.onPreferenceChanged("automix_stem_transitions")

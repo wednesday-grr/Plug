@@ -19,6 +19,8 @@ data class StemPlanInput(
     val enabled: Boolean,
     /** Playback speed applied to the incoming track (and its stems) at the start of the transition. */
     val incomingSpeed: Double = 1.0,
+    /** Vinyl Brake only needs the outgoing stems; tempo, key and loudness evidence are irrelevant. */
+    val vinylBrake: Boolean = false,
 )
 
 enum class StemPlanReason {
@@ -75,6 +77,8 @@ object StemAutoMixPlanner {
         val b = input.incoming
         if (!a.stemsReady || !b.stemsReady) return StemPlan(null, StemPlanReason.STEMS_MISSING, "Stems not cached for both tracks")
         if (input.transitionMs < MIN_TRANSITION_MS) return StemPlan(null, StemPlanReason.TRANSITION_TOO_SHORT, "Transition under ${MIN_TRANSITION_MS}ms")
+        if (input.vinylBrake) return StemPlan(StemEffect.VINYL_BRAKE, StemPlanReason.SELECTED,
+            "Vinyl Brake rendered on the outgoing stems with a shared rate curve")
         val la = a.integratedLufs
         val lb = b.integratedLufs
         if (la == null || lb == null) return StemPlan(null, StemPlanReason.LOUDNESS_UNKNOWN, "BS.1770 loudness missing")

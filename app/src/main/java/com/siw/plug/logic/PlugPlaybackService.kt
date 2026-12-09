@@ -1047,7 +1047,8 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
             key == "automix_agc" || key == "automix_bass_boost" ||
             key == "automix_bass_boost_gain_db" || key == "automix_bass_boost_frequency_hz" ||
             key == "automix_energy_matching" || key == "automix_stem_transitions" ||
-            key == com.siw.plug.logic.utils.automix.BeatGridConfidenceSetting.KEY
+            key == com.siw.plug.logic.utils.automix.BeatGridConfidenceSetting.KEY ||
+            key == "automix_stem_vocal_effect" || key == "automix_stem_instrumental_effect"
         ) {
             automixSettings.settings.value.let { settings ->
                 automixPlayer?.updateAutomixConfig(
@@ -1057,7 +1058,7 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
                     settings.loopTransitionBeats, settings.fadeCurveIntensityPercent,
                     settings.loudnessMatchingEnabled, settings.agcEnabled, settings.bassBoost,
                     settings.energyMatchingEnabled, settings.stemTransitionsEnabled,
-                    settings.minBeatGridConfidence
+                    settings.minBeatGridConfidence, settings.stemVocalEffect, settings.stemInstrumentalEffect
                 )
             }
         } else if (key == "offload") {
@@ -1238,7 +1239,8 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
                     it.automaticDuration, it.maxSkipSeconds, it.additionalEffects,
                     it.effectIntensityPercent, it.loopTransitionBeats, it.fadeCurveIntensityPercent,
                     it.loudnessMatchingEnabled, it.agcEnabled, it.bassBoost, it.energyMatchingEnabled,
-                    it.stemTransitionsEnabled, it.minBeatGridConfidence
+                    it.stemTransitionsEnabled, it.minBeatGridConfidence,
+                    it.stemVocalEffect, it.stemInstrumentalEffect
                 )
             }
             newAutomix.onActiveDeckChanged = { outgoing, incoming ->

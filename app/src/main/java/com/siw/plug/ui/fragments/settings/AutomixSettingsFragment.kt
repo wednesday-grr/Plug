@@ -29,9 +29,12 @@ class AutomixSettingsFragment : BasePreferenceFragment() {
         val prefs = preferenceScreen.sharedPreferences ?: return
         val stem = prefs.getBoolean(StemConflictPolicy.STEM_TRANSITIONS_KEY, false)
         val automix = prefs.getBoolean("automix_enabled", false)
-        findPreference<Preference>("automix_stem_lock_notice")?.isVisible = stem
         for (key in StemConflictPolicy.LOCKED_KEYS) {
             findPreference<Preference>(key)?.isEnabled = StemConflictPolicy.isEnabled(key, automix, stem)
+        }
+        // Per-stem routing only matters while stem transitions are on.
+        for (key in StemConflictPolicy.STEM_ROUTE_KEYS) {
+            findPreference<Preference>(key)?.isEnabled = automix && stem
         }
         // Bass Boost stays usable with stems (deck-only); its sliders follow their switch.
         if (automix) {

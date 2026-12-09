@@ -67,7 +67,7 @@ class StemWiringTest {
 
     @Test
     fun stemEffectIdsMatchRegistry() {
-        for (effect in StemEffect.entries) {
+        for (effect in StemEffect.entries.filter { it != StemEffect.VINYL_BRAKE }) {
             assertNotNull(effect.id, AutoMixEffect.fromId(effect.id))
             assertTrue(AutoMixEffect.fromId(effect.id) in stemTransitionEffects)
         }
@@ -83,17 +83,18 @@ class StemWiringTest {
     }
 
     @Test
-    fun stemsConflictWithDeckProcessorsButNotLoudnessMatching() {
+    fun stemsCoexistWithTransitionEffectsAndDeckProcessors() {
         val effect = AutoMixEffect.INSTRUMENTAL_FADE
         for (other in listOf(
-            AutoMixEffect.VINYL_BRAKE,
-            AutoMixEffect.ECHO, AutoMixEffect.BASS_SWAP, AutoMixEffect.LOOP_TRANSITION, AutoMixEffect.BEAT_LOOP,
-            AutoMixEffect.TREMOLO_FADE,
+            AutoMixEffect.VINYL_BRAKE, AutoMixEffect.ECHO, AutoMixEffect.BASS_SWAP, AutoMixEffect.TREMOLO_FADE,
+            AutoMixEffect.REVERB, AutoMixEffect.FILTER_SWEEP, AutoMixEffect.HIGH_PASS_INTRO, AutoMixEffect.RISE,
         )) {
-            assertEquals(other.id, EffectCompatibility.MUTUALLY_EXCLUSIVE,
+            assertEquals(other.id, EffectCompatibility.COMPATIBLE,
                 AutoMixEffectCompatibilityEvaluator.evaluate(effect, other).compatibility)
-            assertEquals(other.id, EffectCompatibility.MUTUALLY_EXCLUSIVE,
-                AutoMixEffectCompatibilityEvaluator.evaluate(other, effect).compatibility)
+        }
+        for (other in listOf(AutoMixEffect.LOOP_TRANSITION, AutoMixEffect.BEAT_LOOP)) {
+            assertEquals(other.id, EffectCompatibility.CONDITIONALLY_COMPATIBLE,
+                AutoMixEffectCompatibilityEvaluator.evaluate(effect, other).compatibility)
         }
         for (other in listOf(AutoMixEffect.BASS_BOOST, AutoMixEffect.AUTOMATIC_GAIN_CONTROL)) {
             assertEquals(other.id, EffectCompatibility.CONDITIONALLY_COMPATIBLE,

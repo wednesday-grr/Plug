@@ -52,7 +52,7 @@ class StemPlayer(
     private val outputFactory: () -> StemAudioOutput,
     private val onFailed: (Throwable) -> Unit,
 ) {
-    private val running = AtomicBoolean(false)
+    @Volatile private var current = AtomicBoolean(false)
     @Volatile private var thread: Thread? = null
     @Volatile var framesRendered = 0L
         private set
@@ -71,11 +71,20 @@ class StemPlayer(
         progressAtSampleFrames: Long = 0L, sampledAtNanos: Long = System.nanoTime(),
         outgoingTrim: (Float) -> Float = { 1f }, incomingTrim: (Float) -> Float = { 1f },
         incomingSpeed: ((progress: Float) -> Float)? = null,
+        routes: StemRoutes = StemRoutes.NONE,
+        bpm: Float = 120f,
+        effectIntensity: Float = 1f,
+        brakeStart: Float = StemTransitionMath.DEFAULT_BRAKE_START,
         onFinished: () -> Unit,
     ) {
-        check(running.compareAndSet(false, true)) { "StemPlayer already running" }
+        check(!current.get()) { "StemPlayer already running" }
+        val running = AtomicBoolean(true)
+        current = running
         framesPlayed = 0
         framesRendered = 0
+        totalFrames = 0
+        mainDone = false
+        tailRinging = false
         val t = Thread({
             var readers: List<StemPcmReader> = emptyList()
             var out: StemAudioOutput? = null
@@ -92,27 +101,74 @@ class StemPlayer(
                 val incomingFrame = incomingStartFrame + (elapsedFrames * startSpeed).toLong()
                 readers[2].seekToFrame(incomingFrame); readers[3].seekToFrame(incomingFrame)
                 val total = durationFrames - base
-                if (total <= 0) { running.set(false); onFinished(); return@Thread }
+                if (total <= 0) { mainDone = true; running.set(false); onFinished(); return@Thread }
                 totalFrames = total
+                val vinyl = effect == StemEffect.VINYL_BRAKE
+                val activeRoutes = if (vinyl) StemRoutes.NONE else routes
+                val tail = StemRouting.tailFrames(activeRoutes, bpm)
+                val tailFade = minOf(TAIL_FADE_FRAMES, maxOf(tail, 1L))
                 val sources = readers.map { r -> object : StemSource { override fun read(out: FloatArray, frames: Int) = r.read(out, frames) } }
                 val stretcher = incomingSpeed?.let { speed ->
                     StemTempoStretcher(readers[2], readers[3]) { f -> speed(((base + f).toFloat() / durationFrames).coerceIn(0f, 1f)) }
                 }
-                val mixer = StemMixer(sources[0], sources[1], stretcher?.vocals ?: sources[2], stretcher?.accompaniment ?: sources[3]) { f ->
-                    val tf = base + f
-                    val progress = (tf.toFloat() / durationFrames).coerceIn(0f, 1f)
-                    val g = StemTransitionMath.gains(effect, progress)
-                    val leadIn = (f.toFloat() / EDGE_FRAMES).coerceIn(0f, 1f)
-                    val leadOut = ((total - f).toFloat() / EDGE_FRAMES).coerceIn(0f, 1f)
-                    val o = outgoingTrim(progress) * leadIn
-                    val i = incomingTrim(progress) * leadOut
-                    StemGains(g.aVocal * o, g.aInstrumental * o, g.bVocal * i, g.bInstrumental * i)
+                val brakeRate = StemRate { f ->
+                    StemTransitionMath.brakeRate(((base + f).toFloat() / durationFrames).coerceIn(0f, 1f), brakeStart)
+                }
+                var s0: StemSource = sources[0]
+                var s1: StemSource = sources[1]
+                var s2: StemSource = stretcher?.vocals ?: sources[2]
+                var s3: StemSource = stretcher?.accompaniment ?: sources[3]
+                if (vinyl) { s0 = VariableRateSource(s0, brakeRate); s1 = VariableRateSource(s1, brakeRate) }
+                val ringVocal = activeRoutes.vocal.rings
+                val ringInstrumental = activeRoutes.instrumental.rings
+                fun leadIn(f: Long) = (f.toFloat() / EDGE_FRAMES).coerceIn(0f, 1f)
+                fun leadOut(f: Long) = ((total - f).toFloat() / EDGE_FRAMES).coerceIn(0f, 1f)
+                fun progressAt(f: Long) = ((base + f).toFloat() / durationFrames).coerceIn(0f, 1f)
+                fun rawGains(f: Long): StemGains {
+                    val progress = progressAt(f)
+                    val g = StemTransitionMath.gains(effect, progress, brakeStart)
+                    val o = outgoingTrim(progress) * leadIn(f)
+                    val i = incomingTrim(progress) * leadOut(f)
+                    return StemGains(g.aVocal * o, g.aInstrumental * o, g.bVocal * i, g.bInstrumental * i)
+                }
+                if (activeRoutes.anyActive) {
+                    // Ringing stems feed the effect with an un-gained send so the echo/reverb tail outlives the dry fade.
+                    fun wrap(src: StemSource, route: StemRoute, isOutgoing: Boolean, vocal: Boolean): StemSource {
+                        if (route == StemRoute.NONE) return src
+                        val ring = isOutgoing && route.rings
+                        return ProcessedStemSource(src, StemEffectProcessor(), StemEffectConfigurator { p, f ->
+                            val progress = progressAt(f)
+                            StemRouting.configure(p, route, isOutgoing, progress, effectIntensity, bpm)
+                            if (ring) {
+                                val g = rawGains(f)
+                                p.dry = if (vocal) g.aVocal else g.aInstrumental
+                                p.send = leadIn(f) * (1f - ((progress - 0.75f) / 0.25f).coerceIn(0f, 1f))
+                            }
+                        })
+                    }
+                    s0 = wrap(s0, activeRoutes.vocal, true, true)
+                    s1 = wrap(s1, activeRoutes.instrumental, true, false)
+                    s2 = wrap(s2, activeRoutes.vocal, false, true)
+                    s3 = wrap(s3, activeRoutes.instrumental, false, false)
+                }
+                val mixer = StemMixer(s0, s1, s2, s3) { f ->
+                    val g = rawGains(f)
+                    val h = if (activeRoutes.anyActive) {
+                        StemTransitionMath.headroom(if (tail > 0) leadIn(f) else minOf(leadIn(f), leadOut(f)))
+                    } else 1f
+                    val env = if (f < total) 1f else ((total + tail - f).toFloat() / tailFade).coerceIn(0f, 1f)
+                    StemGains(
+                        (if (ringVocal) env else g.aVocal) * h, (if (ringInstrumental) env else g.aInstrumental) * h,
+                        g.bVocal * h, g.bInstrumental * h,
+                    )
                 }
                 val buf = FloatArray(BLOCK_FRAMES * 2)
+                val renderFrames = total + tail
+                tailRinging = tail > 0
                 var written = 0L
                 var started = false
-                while (running.get() && written < total) {
-                    val n = minOf(BLOCK_FRAMES.toLong(), total - written).toInt()
+                while (running.get() && written < renderFrames) {
+                    val n = minOf(BLOCK_FRAMES.toLong(), renderFrames - written).toInt()
                     mixer.mix(buf, n)
                     lastActiveSources = mixer.lastActiveSources
                     val w = out.write(buf, n)
@@ -120,8 +176,12 @@ class StemPlayer(
                     written += n
                     framesRendered = written
                     if (!started && written >= PREFILL_FRAMES) { out.start(); started = true }
-                    if (started) framesPlayed = out.playedFrames()
+                    if (started) {
+                        framesPlayed = out.playedFrames()
+                        if (framesPlayed >= total) mainDone = true
+                    }
                 }
+                mainDone = true
                 if (!started && running.get()) { out.start(); started = true }
                 val drainDeadline = System.nanoTime() + DRAIN_TIMEOUT_NANOS
                 while (running.get() && out.playedFrames() < written && System.nanoTime() < drainDeadline) {
@@ -158,12 +218,24 @@ class StemPlayer(
     @Volatile private var outputRef: StemAudioOutput? = null
 
     fun setVolume(v: Float) { volume = v; outputRef?.setVolume(v) }
-    val isRunning: Boolean get() = running.get()
+    val isRunning: Boolean get() = current.get()
+    /** True once the crossfade portion has been played; an effect tail may still be ringing out. */
+    @Volatile var mainDone = false
+        private set
+    /** True while only the effect tail (past the crossfade end) is still rendering. */
+    val isInTail: Boolean get() = current.get() && totalFrames > 0 && framesRendered >= totalFrames
     val edgeFrames: Long get() = EDGE_FRAMES
+
+    /** Like [stop], but lets a ringing effect tail finish after the crossfade portion has been played. */
+    fun stopUnlessTail() {
+        if (!(mainDone && isInTail && tailRinging)) stop()
+    }
+
+    @Volatile private var tailRinging = false
 
     /** Stops promptly; safe from any thread. The render thread releases the output. */
     fun stop() {
-        running.set(false)
+        current.set(false)
         thread?.interrupt()
     }
 
@@ -174,5 +246,6 @@ class StemPlayer(
         const val EDGE_FRAMES = 13_230L
         const val SETUP_SLACK_FRAMES = 220L
         const val DRAIN_TIMEOUT_NANOS = 1_000_000_000L
+        const val TAIL_FADE_FRAMES = 4_410L
     }
 }

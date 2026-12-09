@@ -1395,6 +1395,32 @@
         <item>exponential_fade</item>
         <item>s_curve_fade</item>
     </string-array>
+    <string name="settings_automix_stem_vocal_effect">Vocal transition effect</string>
+    <string name="settings_automix_stem_instrumental_effect">Instrumental transition effect</string>
+    <string name="automix_stem_effect_same">Same as transition style</string>
+    <string name="automix_stem_effect_none">None</string>
+    <string-array name="automix_stem_effect_entries">
+        <item>@string/automix_stem_effect_same</item>
+        <item>@string/automix_stem_effect_none</item>
+        <item>@string/automix_transition_bass_swap</item>
+        <item>@string/automix_transition_filter_sweep</item>
+        <item>@string/automix_transition_echo_out</item>
+        <item>@string/automix_transition_high_pass_intro</item>
+        <item>@string/automix_transition_reverb_tail</item>
+        <item>@string/automix_transition_tremolo_fade</item>
+        <item>@string/automix_transition_rise</item>
+    </string-array>
+    <string-array name="automix_stem_effect_values">
+        <item>same</item>
+        <item>none</item>
+        <item>bass_swap</item>
+        <item>filter_sweep</item>
+        <item>echo_out</item>
+        <item>high_pass_intro</item>
+        <item>reverb_tail</item>
+        <item>tremolo_fade</item>
+        <item>rise</item>
+    </string-array>
     <string name="sort_for_automix">Sort for Automix</string>
     <string name="sort_for_automix_failed">Could not sort the queue. Check that Automix is enabled and try again after any transition.</string>
     <plurals name="sorted_for_automix">
@@ -1581,10 +1607,8 @@ supporting local search. This string is displayed in the search bar when using G
 
     <string name="settings_stem_transitions">Stem transitions (experimental)</string>
     <string name="settings_stem_transitions_summary">Mixes vocal and instrumental stems of both tracks in a transition when both are already separated. Tempo differences are matched with pitch-preserving time-stretch. Falls back to the normal crossfade otherwise. Stems are separated in the background while a track is current or next.</string>
-    <string name="settings_stem_transitions_warning">While AI Stem Transitions is enabled, Additional Effects are locked and bypassed to prevent audio distortion. Bass Boost and AGC keep working on the main decks only (never on the separated stems), and loop/vinyl transition styles skip stems. Your saved settings are kept and restored when you turn this off.</string>
-    <string name="settings_stem_conflict_dialog_title">Additional Effects are now locked</string>
-    <string name="settings_automix_stem_lock_notice_title">Additional Effects locked</string>
-    <string name="settings_automix_stem_lock_notice">Additional effects are locked and bypassed while Stem transitions is on. Bass boost and AGC stay active on the main decks only. Your saved choices are restored when it is turned off.</string>
+    <string name="settings_stem_transitions_warning">AI Stem Transitions now works with every transition style. Effects such as Echo Out, Reverb Tail, Filter Sweep or Bass-Swap are applied to the separated vocal and instrumental stems (choose them in AutoMix settings), Vinyl Brake slows the outgoing stems together, and Loop follows the looping deck. Bass Boost and AGC still run on the main decks only, and a -3.5 dB headroom trim keeps the summed stems from clipping. Your saved settings are never changed.</string>
+    <string name="settings_stem_conflict_dialog_title">Stem transitions and effects</string>
     <string name="settings_stem_model">Stem separation model</string>
     <string name="settings_stem_model_missing">Spleeter 2-stem is not installed. Tap to download %1$s over the network (MIT upstream; SHA-256 verified).</string>
     <string name="settings_stem_model_installed">Spleeter 2-stem installed (%1$s). Tap to remove.</string>

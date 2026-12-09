@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.siw.plug.logic.getBooleanStrict
 import com.siw.plug.logic.getIntStrict
+import com.siw.plug.logic.utils.automix.stems.StemRoute
+import com.siw.plug.logic.utils.automix.stems.StemRouting
 
 data class AutomixSettings(
     val enabled: Boolean,
@@ -42,6 +44,8 @@ data class AutomixSettings(
     val energyMatchingEnabled: Boolean = false,
     val stemTransitionsEnabled: Boolean = false,
     val minBeatGridConfidence: Float = BeatGridConfidenceSetting.DEFAULT,
+    val stemVocalEffect: String = StemRouting.SAME,
+    val stemInstrumentalEffect: String = StemRouting.SAME,
 )
 
 class AutomixSettingsStore(private val preferences: SharedPreferences) {
@@ -63,6 +67,8 @@ class AutomixSettingsStore(private val preferences: SharedPreferences) {
         private const val BASS_BOOST = "automix_bass_boost"
         private const val ENERGY_MATCHING = "automix_energy_matching"
         private const val STEM_TRANSITIONS = "automix_stem_transitions"
+        const val STEM_VOCAL_EFFECT = "automix_stem_vocal_effect"
+        const val STEM_INSTRUMENTAL_EFFECT = "automix_stem_instrumental_effect"
         private const val BASS_BOOST_GAIN = "automix_bass_boost_gain_db"
         private const val BASS_BOOST_FREQUENCY = "automix_bass_boost_frequency_hz"
         const val DEFAULT_LOOP_TRANSITION_BEATS = 4
@@ -83,7 +89,8 @@ class AutomixSettingsStore(private val preferences: SharedPreferences) {
                         key == LOOP_TRANSITION_BEATS || key == FADE_CURVE_INTENSITY ||
                         key == LOUDNESS_MATCHING || key == AGC || key == BASS_BOOST ||
                         key == BASS_BOOST_GAIN || key == BASS_BOOST_FREQUENCY || key == ENERGY_MATCHING ||
-                        key == STEM_TRANSITIONS || key == BeatGridConfidenceSetting.KEY
+                        key == STEM_TRANSITIONS || key == BeatGridConfidenceSetting.KEY ||
+                        key == STEM_VOCAL_EFFECT || key == STEM_INSTRUMENTAL_EFFECT
         ) {            mutableSettings.value = readSettings()
         }
     }
@@ -122,6 +129,12 @@ class AutomixSettingsStore(private val preferences: SharedPreferences) {
         if (bassGain !in BassBoostSettings.GAIN_DB_RANGE || bassFrequency !in BassBoostSettings.FREQUENCY_HZ_RANGE) {
             Log.w(TAG, "Bass boost ${bassGain} dB / ${bassFrequency} Hz is outside its range; clamping")
         }
+        fun stemRoute(key: String): String {
+            val raw = preferences.getString(key, StemRouting.SAME) ?: StemRouting.SAME
+            if (raw == StemRouting.SAME || StemRoute.fromId(raw) != null) return raw
+            Log.w(TAG, "Unknown stem effect $raw for $key; using same")
+            return StemRouting.SAME
+        }
         return AutomixSettings(
             enabled = preferences.getBooleanStrict(ENABLED, false),
             beatmatchEnabled = preferences.getBooleanStrict(BEATMATCH_ENABLED, true),
@@ -141,6 +154,8 @@ class AutomixSettingsStore(private val preferences: SharedPreferences) {
                         ),
                         energyMatchingEnabled = preferences.getBooleanStrict(ENERGY_MATCHING, false),
                         stemTransitionsEnabled = preferences.getBooleanStrict(STEM_TRANSITIONS, false),
+                        stemVocalEffect = stemRoute(STEM_VOCAL_EFFECT),
+                        stemInstrumentalEffect = stemRoute(STEM_INSTRUMENTAL_EFFECT),
                         minBeatGridConfidence = BeatGridConfidenceSetting.fromPercent(
                             preferences.getIntStrict(
                                 BeatGridConfidenceSetting.KEY, BeatGridConfidenceSetting.DEFAULT_PERCENT
