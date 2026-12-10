@@ -171,7 +171,7 @@ class SpicyLyricsCommunityTest {
 
     @Test
     fun plugCommunityParsesLrcPayload() {
-        val body = """{"source":"plug_community_server","format":"lrc","lyrics":"[00:01.00]Hello\n[00:03.00]World"}"""
+        val body = """{"source":"plug_community_server","format":"lrc","maker":"Mk","uploader":"Up","lyrics":"[00:01.00]Hello\n[00:03.00]World"}"""
         java.net.ServerSocket(0).use { server ->
             val thread = Thread {
                 server.accept().use { s ->

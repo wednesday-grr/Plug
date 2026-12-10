@@ -238,6 +238,12 @@ class SongAdapter(
 
     override fun onMenu(item: MediaItem, popupMenu: PopupMenu) {
         popupMenu.inflate(R.menu.more_menu)
+        if (mainActivity.getPlayer()?.currentMediaItem?.mediaId == item.mediaId) {
+            popupMenu.menu.add(R.string.edit_lyrics).setOnMenuItemClickListener {
+                com.siw.plug.ui.LyricsEditorActivity.start(mainActivity)
+                true
+            }
+        }
 
         popupMenu.setOnMenuItemClickListener { it1 ->
             when (it1.itemId) {

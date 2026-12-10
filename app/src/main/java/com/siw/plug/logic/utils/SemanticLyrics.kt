@@ -1303,10 +1303,11 @@ private class TtmlParserState(
     private val parser: XmlPullParser,
     private val timer: TtmlTimeTracker
 ) {
-    data class Text(val text: String, val time: ULongRange?, val role: String?)
+    data class Text(val text: String, val time: ULongRange?, val role: String?, val agent: String? = null)
     data class P(
         val texts: List<Text>, val time: ULongRange?, val agent: String?,
-        val songPart: String?, val key: String?, val role: String?, val translated: Boolean = false
+        val songPart: String?, val key: String?, val role: String?, val translated: Boolean = false,
+        val origin: Int = -1, val groupId: Int? = null, val groupStart: ULong? = null
     )
 
     private var texts: MutableList<Text>? = null
@@ -1338,7 +1339,7 @@ private class TtmlParserState(
             }
             if (level <= plevel)
                 time = null
-            texts!!.add(Text(parser.text, time, role))
+            texts!!.add(Text(parser.text, time, role, agent))
             return
         }
         if (parser.eventType != XmlPullParser.START_TAG)
@@ -1346,6 +1347,9 @@ private class TtmlParserState(
         if (parser.name != "span")
             parser.getAttributeValue(ttm, "agent")?.let { agent = it }
         parser.getAttributeValue(ttm, "role")?.let { role = it }
+        // a background span may carry its own performer; other spans inherit the line's
+        if (parser.name == "span" && role == "x-bg")
+            parser.getAttributeValue(ttm, "agent")?.let { agent = it }
         timer.beginBlock()
         time = timer.getTime()
         level = timer.getLevel()
@@ -1597,7 +1601,7 @@ fun parseTtml(audioMimeType: String?, lyricText: String): SemanticLyrics? {
     parser.require(XmlPullParser.START_TAG, tt, "body")
     val state = TtmlParserState(parser, timer)
     state.parse()
-    val paragraphs = state.paragraphs.flatMap {
+    val splitParagraphs = state.paragraphs.withIndex().flatMap { (pi, it) ->
         /* x-bg can be anywhere in a line, let's split it out into
          * separate lines for now, that looks better */
         if (it.texts.isEmpty()) return@flatMap listOf(it)
@@ -1609,7 +1613,8 @@ fun parseTtml(audioMimeType: String?, lyricText: String): SemanticLyrics? {
                         && it.texts.lastOrNull()?.text?.endsWith(')') == true &&
                         (it.texts.firstOrNull()?.role ?: it.role) == "x-bg")
             )
-                out.add(it.copy(role = it.texts.firstOrNull()?.role ?: it.role))
+                out.add(it.copy(role = it.texts.firstOrNull()?.role ?: it.role, origin = pi,
+                    agent = it.texts.firstOrNull()?.agent ?: it.agent))
             else {
                 // trim start...
                 while ((cur < idx || (idx == -1 && cur < it.texts.size)) && it.texts[cur].text.isBlank())
@@ -1635,7 +1640,8 @@ fun parseTtml(audioMimeType: String?, lyricText: String): SemanticLyrics? {
                             texts = t,
                             time = t.lastOrNull()?.time?.last?.let { other ->
                                 t.firstOrNull()?.time?.first?.rangeTo(other)
-                            } ?: it.time, role = t.firstOrNull()?.role ?: it.role))
+                            } ?: it.time, role = t.firstOrNull()?.role ?: it.role,
+                            origin = pi, agent = t.firstOrNull()?.agent ?: it.agent))
                 }
             }
             cur = idx
@@ -1645,7 +1651,28 @@ fun parseTtml(audioMimeType: String?, lyricText: String): SemanticLyrics? {
             if (idx != -1) idx += cur
         } while (cur != -1)
         out
-    }.toMutableList()
+    }
+    // Background vocals always belong to the main line they follow: the main part of
+    // their own <p>, or else the closest preceding main line.
+    val paragraphs = run {
+        val firstMainOfOrigin = hashMapOf<Int, Int>()
+        splitParagraphs.forEachIndexed { i, p ->
+            if (p.role != "x-bg") firstMainOfOrigin.putIfAbsent(p.origin, i)
+        }
+        var lastMain = -1
+        splitParagraphs.mapIndexed { i, p ->
+            if (p.role != "x-bg") {
+                lastMain = i
+                p
+            } else {
+                val owner = firstMainOfOrigin[p.origin]?.takeIf { it < i } ?: lastMain.takeIf { it >= 0 }
+                val ownerStart = owner?.let { splitParagraphs[it].time?.first }
+                if (owner != null && ownerStart != null && owner < i)
+                    p.copy(groupId = owner, groupStart = ownerStart)
+                else p
+            }
+        }.toMutableList()
+    }
     (itunesTransliterations.entries.toList() + itunesTranslations.entries.toList()).forEach { lang ->
         lang.value.forEach { line ->
             val indices = paragraphs.flatMapIndexed { i, it -> if (it.key == line.key)
@@ -1769,7 +1796,7 @@ fun parseTtml(audioMimeType: String?, lyricText: String): SemanticLyrics? {
         LyricLine(
             text.toString(), it.time.first, it.time.last, theWords == null
                     && next != null && (it.time.last == next || it.time.last == next - 1uL),
-            theWords, speaker, it.translated
+            theWords, speaker, it.translated, it.groupId, it.groupStart
         )
     }).also { splitBidirectionalWords(it) }
 }

@@ -297,6 +297,12 @@
             android:permission="android.permission.BIND_REMOTEVIEWS" />
 
         <activity
+            android:name=".ui.LyricsEditorActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".ui.fragments.settings.PlayerSettingsActivity"
             android:exported="false" />
 

@@ -80,6 +80,11 @@ class DetailDialogFragment : BaseFragment(false) {
             return null
         }
         beatAnalysisItem = mediaItem
+        rootView.findViewById<View>(R.id.edit_lyrics).apply {
+            if (mainActivity.getPlayer()?.currentMediaItem?.mediaId == mediaItem.mediaId) {
+                setOnClickListener { com.siw.plug.ui.LyricsEditorActivity.start(requireContext()) }
+            } else visibility = View.GONE
+        }
         val mediaMetadata = mediaItem.mediaMetadata
         val albumCoverImageView = rootView.findViewById<ImageView>(R.id.album_cover)
         val titleTextView = rootView.findViewById<TextView>(R.id.title)

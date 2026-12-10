@@ -473,14 +473,27 @@ class LrcUtilsTest {
 
     @Test
     fun testParserTtmlTemplate() {
-        val ttml = parseSynced(LrcTestData2.TTML_DEATH_BED)
-        assertEquals(LrcTestData2.TTML_DEATH_BED_PARSED, ttml)
+        val ttml = parseSynced(LrcTestData2.TTML_DEATH_BED)!!
+        assertEquals(LrcTestData2.TTML_DEATH_BED_PARSED, ttml.map { ungrouped(it) })
+        assertBackgroundGroupsPointToPrecedingMainLine(ttml)
     }
 
     @Test
     fun testParserTtmlTemplate2() {
-        val ttml = parseSynced(LrcTestData2.TTML_SATISIFED)
-        assertEquals(LrcTestData2.TTML_SATISFIED_PARSED, ttml)
+        val ttml = parseSynced(LrcTestData2.TTML_SATISIFED)!!
+        assertEquals(LrcTestData2.TTML_SATISFIED_PARSED, ttml.map { ungrouped(it) })
+        assertBackgroundGroupsPointToPrecedingMainLine(ttml)
+    }
+
+    private fun ungrouped(l: SemanticLyrics.LyricLine) =
+        l.copy(backgroundGroupId = null, backgroundGroupStart = null)
+
+    private fun assertBackgroundGroupsPointToPrecedingMainLine(lines: List<SemanticLyrics.LyricLine>) {
+        lines.forEachIndexed { i, l ->
+            if (l.speaker?.isBackground != true || l.backgroundGroupId == null) return@forEachIndexed
+            val owner = lines.subList(0, i).lastOrNull { it.speaker?.isBackground != true && !it.isTranslated }
+            assertEquals(owner?.start, l.backgroundGroupStart)
+        }
     }
 
     @Test

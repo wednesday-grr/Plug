@@ -28,8 +28,10 @@ class PlugCommunityClient(
         private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
     }
 
-    /** Returns the raw `(format, lyrics)` payload, or null when the server has nothing for the track. */
-    fun lookup(artist: String, title: String, isrc: String?): Pair<String, String>? {
+    data class Payload(val format: String, val lyrics: String, val maker: String?, val uploader: String?)
+
+    /** Returns the raw payload, or null when the server has nothing for the track. */
+    fun lookup(artist: String, title: String, isrc: String?): Payload? {
         val query = buildString {
             append("artist=").append(encode(artist))
             append("&title=").append(encode(title))
@@ -54,7 +56,11 @@ class PlugCommunityClient(
             }
             val json = JSONObject(body)
             val lyrics = json.optString("lyrics").takeIf { it.isNotBlank() } ?: return null
-            return json.optString("format", "lrc").lowercase() to lyrics
+            return Payload(
+                json.optString("format", "lrc").lowercase(), lyrics,
+                json.optString("maker").takeIf { it.isNotBlank() },
+                json.optString("uploader").takeIf { it.isNotBlank() }
+            )
         } finally {
             connection.disconnect()
         }
@@ -65,7 +71,7 @@ class PlugCommunityClient(
         artist: String, title: String, isrc: String?,
         mimeType: String?, options: LrcUtils.LrcParserOptions
     ): SpicyLyricsResult? {
-        val (format, lyrics) = try {
+        val payload = try {
             lookup(artist, title, isrc)
         } catch (e: IOException) {
             null
@@ -73,11 +79,11 @@ class PlugCommunityClient(
             null
         } ?: return null
         val parsed = LrcUtils.parseLyrics(
-            lyrics, mimeType, options,
-            if (format == "ttml") LrcUtils.LyricFormat.TTML else LrcUtils.LyricFormat.LRC
+            payload.lyrics, mimeType, options,
+            if (payload.format == "ttml") LrcUtils.LyricFormat.TTML else LrcUtils.LyricFormat.LRC
         ) ?: return null
         return SpicyLyricsResult(
-            parsed, SpicyLyricsAttribution(SOURCE, emptyList(), null, null, null, null)
+            parsed, SpicyLyricsAttribution(SOURCE, emptyList(), payload.uploader, null, payload.maker, null)
         )
     }
 

@@ -346,6 +346,9 @@ class LyricsView(context: Context, attrs: AttributeSet?) : FrameLayout(context, 
         sourceButton.setOnClickListener { showLyricsSourceMenu(sourceButton) }
         toolbar.addView(sourceButton)
         toolbar.addView(button(context.getString(R.string.lyrics_search)) { showGeniusSearch() })
+        toolbar.addView(button(context.getString(R.string.edit_lyrics)) {
+            com.siw.plug.ui.LyricsEditorActivity.start(context)
+        })
         val params = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.END)
         params.topMargin = 8f.dpToPx(context).toInt()

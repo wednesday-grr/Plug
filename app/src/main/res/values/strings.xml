@@ -804,6 +804,7 @@
     <string name="settings_lyric_cache_cleared">Lyrics cache cleared</string>
     <string name="lyrics_source">Source</string>
     <string name="lyrics_search">Search</string>
+    <string name="edit_lyrics">Edit Lyrics</string>
     <string name="lyrics_source_local">Local files</string>
     <string name="lyrics_search_genius">Search Genius</string>
     <string name="lyrics_search_results">Genius results</string>

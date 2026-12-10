@@ -212,6 +212,7 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
         const val SERVICE_CLEAR_BEAT_LOOP = "automix_clear_beat_loop"
         const val SERVICE_BEAT_ANALYSIS = "offline_beat_analysis"
         const val SERVICE_GET_LYRICS = "get_lyrics"
+        const val SERVICE_EDITOR_MODE = "lyrics_editor_mode"
         const val LYRICS_CACHE_PREFERENCES = "lyrics_response_cache"
         const val CLIENT_AUTOMIX_LYRICS = "automix_lyrics"
         const val SERVICE_TIMER_CHANGED = "changed_timer"
@@ -267,6 +268,37 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
     private var lastSentNotificationLyric: String? = null
     private lateinit var afFormatTracker: AfFormatTracker
     private var automixPlayer: AutomixPlayer? = null
+    private var automixSuspendedForEditor = false
+    private val lyricsEditSuspension = LyricsEditSuspension(object : EditorPlaybackTarget {
+        override var repeatMode: Int
+            get() = endedWorkaroundPlayer?.repeatMode ?: Player.REPEAT_MODE_OFF
+            set(value) { endedWorkaroundPlayer?.repeatMode = value }
+        override var automixSuspended: Boolean
+            get() = automixSuspendedForEditor
+            set(value) {
+                automixSuspendedForEditor = value
+                automixPlayer?.let(::pushAutomixConfig)
+            }
+        override var playbackSpeed: Float
+            get() = endedWorkaroundPlayer?.playbackParameters?.speed ?: 1f
+            set(value) { endedWorkaroundPlayer?.setPlaybackSpeed(value) }
+    })
+
+    private fun pushAutomixConfig(player: AutomixPlayer) {
+        automixSettings.settings.value.let { settings ->
+            player.updateAutomixConfig(
+                settings.enabled && !automixSuspendedForEditor, settings.beatmatchEnabled,
+                settings.durationSeconds, settings.transitionStyle, settings.automaticDuration,
+                settings.maxSkipSeconds, settings.additionalEffects, settings.effectIntensityPercent,
+                settings.loopTransitionBeats, settings.fadeCurveIntensityPercent,
+                settings.loudnessMatchingEnabled, settings.agcEnabled, settings.bassBoost,
+                settings.energyMatchingEnabled,
+                settings.stemTransitionsEnabled && !automixSuspendedForEditor,
+                settings.minBeatGridConfidence, settings.stemVocalEffect, settings.stemInstrumentalEffect,
+                aiDirector = true, adaptiveCurves = settings.adaptiveCurves,
+            )
+        }
+    }
     private lateinit var audioAnalysis: AudioAnalysisScheduler
     private val stemSourceDelegate = lazy {
         ManagerStemTransitionSource(this, StemSeparation.create(this, scope))
@@ -995,6 +1027,7 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
         availableSessionCommands.add(SessionCommand(SERVICE_SET_TIMER, Bundle.EMPTY))
         availableSessionCommands.add(SessionCommand(SERVICE_QUERY_TIMER, Bundle.EMPTY))
         availableSessionCommands.add(SessionCommand(SERVICE_GET_LYRICS, Bundle.EMPTY))
+        availableSessionCommands.add(SessionCommand(SERVICE_EDITOR_MODE, Bundle.EMPTY))
         availableSessionCommands.add(SessionCommand(SERVICE_GET_AUDIO_FORMAT, Bundle.EMPTY))
         availableSessionCommands.add(SessionCommand(SERVICE_SET_MEDIA_ITEMS_SEAMLESSLY, Bundle.EMPTY))
         availableSessionCommands.add(SessionCommand(SERVICE_SET_MEDIA_ITEMS_ATOMIC, Bundle.EMPTY))
@@ -1055,18 +1088,7 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
             key == "automix_stem_vocal_effect" || key == "automix_stem_instrumental_effect" ||
             key == "automix_adaptive_curves"
         ) {
-            automixSettings.settings.value.let { settings ->
-                automixPlayer?.updateAutomixConfig(
-                    settings.enabled, settings.beatmatchEnabled, settings.durationSeconds,
-                    settings.transitionStyle, settings.automaticDuration, settings.maxSkipSeconds,
-                    settings.additionalEffects, settings.effectIntensityPercent,
-                    settings.loopTransitionBeats, settings.fadeCurveIntensityPercent,
-                    settings.loudnessMatchingEnabled, settings.agcEnabled, settings.bassBoost,
-                    settings.energyMatchingEnabled, settings.stemTransitionsEnabled,
-                    settings.minBeatGridConfidence, settings.stemVocalEffect, settings.stemInstrumentalEffect,
-                    aiDirector = true, adaptiveCurves = settings.adaptiveCurves,
-                )
-            }
+            automixPlayer?.let(::pushAutomixConfig)
         } else if (key == "offload") {
             updateAudioOffloadPreferences()
         }
@@ -1239,17 +1261,7 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true
             )
-            automixSettings.settings.value.let {
-                newAutomix.updateAutomixConfig(
-                    it.enabled, it.beatmatchEnabled, it.durationSeconds, it.transitionStyle,
-                    it.automaticDuration, it.maxSkipSeconds, it.additionalEffects,
-                    it.effectIntensityPercent, it.loopTransitionBeats, it.fadeCurveIntensityPercent,
-                    it.loudnessMatchingEnabled, it.agcEnabled, it.bassBoost, it.energyMatchingEnabled,
-                    it.stemTransitionsEnabled, it.minBeatGridConfidence,
-                    it.stemVocalEffect, it.stemInstrumentalEffect, aiDirector = true,
-                    adaptiveCurves = it.adaptiveCurves,
-                )
-            }
+            pushAutomixConfig(newAutomix)
             newAutomix.onActiveDeckChanged = { outgoing, incoming ->
                 val deckIndex = if (incoming === initialDeck) 0 else 1
                 outgoing.removeAnalyticsListener(this)
@@ -1485,6 +1497,12 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
                     )
                 }
             }
+        }
+
+        if (customCommand.customAction == SERVICE_EDITOR_MODE) {
+            if (customCommand.customExtras.getBoolean("active")) lyricsEditSuspension.enter()
+            else lyricsEditSuspension.exit()
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
 
         if (customCommand.customAction == SERVICE_GET_TRANSITION_INFO) {
