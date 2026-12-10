@@ -12,10 +12,10 @@ package com.siw.plug.logic.utils
 import android.content.SharedPreferences
 
 internal class LyricsResponseCache(private val preferences: SharedPreferences) {
-    fun get(key: String, now: Long = System.currentTimeMillis()): String? {
+    fun get(key: String, now: Long = System.currentTimeMillis(), maxAgeMs: Long = CACHE_TTL_MS): String? {
         val timestamp = preferences.getLong(timestampKey(key), 0L)
         val value = preferences.getString(key, null)
-        if (value == null || timestamp <= 0L || now - timestamp >= CACHE_TTL_MS) {
+        if (value == null || timestamp <= 0L || now - timestamp >= minOf(maxAgeMs, CACHE_TTL_MS)) {
             preferences.edit().remove(key).remove(timestampKey(key)).apply()
             return null
         }

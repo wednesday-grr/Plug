@@ -55,6 +55,25 @@ class SpicyLyricsClient(private val apiKey: String) {
         private const val READ_TIMEOUT_MS = 12_000
         private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
         private const val MIN_INTERLUDE_MS = 2_000L
+
+        private val BRACKET_TAGS = Regex("""\s*[(\[][^)\]]*[)\]]""")
+        private val DASH_TAGS = Regex(
+            """\s+-\s+(?:\d{4}\s+)?(?:remaster(?:ed)?|remix|live|mono|stereo|single version|radio edit|deluxe|bonus track|version).*$""",
+            RegexOption.IGNORE_CASE
+        )
+        private val FEAT_TAIL = Regex("""\s+(?:feat\.?|ft\.?|featuring)\s+.*$""", RegexOption.IGNORE_CASE)
+        private val ARTIST_SPLIT = Regex(
+            """\s*(?:,|;|/|&|\bfeat\.?\s|\bft\.?\s|\bfeaturing\b)\s*""",
+            RegexOption.IGNORE_CASE
+        )
+
+        /** Drops "(feat. X)", "[Remastered]", "- 2011 Remaster" style noise so the title matches the catalog entry. */
+        fun normalizeSearchTitle(title: String): String =
+            title.replace(BRACKET_TAGS, "").replace(DASH_TAGS, "").replace(FEAT_TAIL, "").trim()
+
+        /** Keeps only the primary artist from "A, B", "A & B" or "A feat. B". */
+        fun normalizeSearchArtist(artist: String): String =
+            artist.split(ARTIST_SPLIT).firstOrNull { it.isNotBlank() }?.trim() ?: artist.trim()
     }
 
     @Throws(IOException::class, JSONException::class)
@@ -65,13 +84,33 @@ class SpicyLyricsClient(private val apiKey: String) {
         durationMs: Long?
     ): String? {
         if (!isrc.isNullOrBlank()) {
-            return get("$API_BASE/lyrics/${encodePathSegment(isrc.trim())}")
+            return lookupByIsrc(isrc)
         }
-        if (title.isNullOrBlank() || artist.isNullOrBlank()) return null
+        return lookupBySearch(title, artist, durationMs)
+    }
 
+    /** An ISRC only links to one release of a recording, so a community sync may only be reachable by Spotify id. */
+    @Throws(IOException::class)
+    fun lookupByIsrc(isrc: String): String? = get("$API_BASE/lyrics/${encodePathSegment(isrc.trim())}")
+
+    @Throws(IOException::class, JSONException::class)
+    fun lookupBySearch(title: String?, artist: String?, durationMs: Long?): String? {
+        if (title.isNullOrBlank() || artist.isNullOrBlank()) return null
+        val attempts = listOf(
+            title.trim() to artist.trim(),
+            normalizeSearchTitle(title) to normalizeSearchArtist(artist)
+        ).filter { it.first.isNotBlank() && it.second.isNotBlank() }.distinct()
+        for ((t, a) in attempts) {
+            val id = searchExactId(t, a, durationMs) ?: continue
+            return get("$API_BASE/lyrics/${encodePathSegment(id)}")
+        }
+        return null
+    }
+
+    private fun searchExactId(title: String, artist: String, durationMs: Long?): String? {
         val query = buildString {
-            append("title=").append(encodeQueryValue(title.trim()))
-            append("&artist=").append(encodeQueryValue(artist.trim()))
+            append("title=").append(encodeQueryValue(title))
+            append("&artist=").append(encodeQueryValue(artist))
             durationMs?.takeIf { it > 0 }?.let {
                 append("&duration=").append(it / 1000.0)
             }
@@ -83,27 +122,38 @@ class SpicyLyricsClient(private val apiKey: String) {
             ?: searchJson.optJSONArray("tracks")
             ?: searchJson.optJSONArray("results")
             ?: return null
-        val exactMatch = (0 until results.length())
+        return (0 until results.length())
             .asSequence()
             .mapNotNull { results.optJSONObject(it) }
             .firstOrNull { it.optString("tier").equals("exact", ignoreCase = true) }
-            ?: return null
-        val id = exactMatch.optString("id").takeIf { it.isNotBlank() } ?: return null
-        return get("$API_BASE/lyrics/${encodePathSegment(id)}")
+            ?.optString("id")
+            ?.takeIf { it.isNotBlank() }
     }
-
     @Throws(JSONException::class)
     fun parse(responseJson: String): SpicyLyricsResult? {
         val root = JSONObject(responseJson)
-        val body = root.optJSONObject("Body") ?: root.optJSONObject("body") ?: return null
-        val type = body.optString("Type", body.optString("type", ""))
-            .lowercase()
-        val content = body.optJSONArray("Content") ?: body.optJSONArray("content")
+        val body = root.optJSONObject("Body") ?: root.optJSONObject("body")
+            ?: root.takeIf { it.has("Content") || it.has("content") || it.has("Lines") || it.has("lines") }
+            ?: return null
+        val content = body.optJSONArrayAny("Content", "content")
+        val staticLines = body.optJSONArrayAny("Lines", "lines")
+        var type = body.optStringAny("Type", "type").lowercase()
+        if (type != "syllable" && type != "line" && type != "static") {
+            // Community syncs can omit or vary Type, so infer it from the shape of the content.
+            val first = content?.optJSONObject(0)
+            type = when {
+                first == null && (content != null || staticLines != null) -> "static"
+                first != null && (first.has("Lead") || first.has("lead") || first.has("Syllables") ||
+                    first.has("syllables")) -> "syllable"
+                first != null -> "line"
+                else -> ""
+            }
+        }
         val lyrics = when (type) {
             "syllable" -> content?.let { parseSyllableContent(body, it) }
             "line" -> content?.let { parseLineContent(body, it) }
-            "static" -> content?.let(::parseStaticContent) ?: body
-                .optString("Content", body.optString("content", ""))
+            "static" -> (staticLines ?: content)?.let(::parseStaticContent) ?: body
+                .optStringAny("Content", "content")
                 .takeIf(String::isNotBlank)
                 ?.let { text -> UnsyncedLyrics(text.lines().map { it to null }) }
             else -> null
@@ -179,6 +229,7 @@ class SpicyLyricsClient(private val apiKey: String) {
             val sectionOpposite = section.optBooleanAny("OppositeAligned", "oppositeAligned") ||
                 section.optStringAny("VoiceRole", "voiceRole", "Role", "role").isOppositeVoice()
             val lead = section.optJSONObjectAny("Lead", "lead")
+                ?: section.takeIf { it.has("Syllables") || it.has("syllables") }
             val leadOpposite = sectionOpposite || (lead?.hasOppositeAlignmentFlag() == true)
             val leadLines = lead?.optJSONArrayAny("Syllables", "syllables")?.let { syllables ->
                 parseSyllableTrack(

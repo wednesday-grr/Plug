@@ -56,6 +56,11 @@ import com.siw.plug.logic.utils.automix.stems.StemRouting
 import com.siw.plug.logic.utils.automix.stems.StemTrackEvidence
 import com.siw.plug.logic.utils.automix.stems.StemTransitionSource
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.siw.plug.logic.utils.beatgrid.WaveformBandExtractor
+import com.siw.plug.logic.utils.beatgrid.WaveformBands
 import com.siw.plug.logic.utils.beatgrid.store.BeatGridMemoryStore
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.android.asCoroutineDispatcher
@@ -190,6 +195,7 @@ class AutomixPlayer private constructor(
         private const val ECHO_OUT_FEEDBACK = 0.45f
         private const val DEFAULT_ECHO_DELAY_MS = 375f
         private const val VOCAL_SWAP_ATTENUATION = 1f
+        private const val OVERLAY_CURVE_POINTS = 241
         private const val FILTER_OUT_START_HZ = 20f
         private const val FILTER_OUT_END_HZ = 3500f
         private const val FILTER_IN_START_HZ = 300f
@@ -282,6 +288,12 @@ class AutomixPlayer private constructor(
     private var beatmatchEnabled = true
     private var transitionStyle = "auto"
     private var activeTransitionStyle = "auto"
+    private var aiDirector = false
+    @Volatile
+    private var activeDesign: TransitionDesign? = null
+    private var adaptiveCurves = true
+    private val adaptiveCache = AdaptiveDesignCache()
+    private var adaptiveRequest: AdaptiveKey? = null
     private var additionalEffects: Set<String> = emptySet()
     private var effectIntensity = 100
     private var loopTransitionBeats = LOOP_TRANSITION_BEATS
@@ -725,6 +737,8 @@ class AutomixPlayer private constructor(
         minBeatGridConfidence: Float = BeatGridConfidenceSetting.DEFAULT,
         stemVocalEffect: String = StemRouting.SAME,
         stemInstrumentalEffect: String = StemRouting.SAME,
+        aiDirector: Boolean = false,
+        adaptiveCurves: Boolean = true,
     ) {
         assertThread()
         require(minBeatGridConfidence in 0f..1f)
@@ -754,8 +768,13 @@ class AutomixPlayer private constructor(
             this.energyMatchingEnabled != energyMatchingEnabled ||
             this.stemTransitionsEnabled != stemTransitionsEnabled ||
             this.minBeatGridConfidence != minBeatGridConfidence ||
-            this.stemVocalEffect != stemVocalEffect || this.stemInstrumentalEffect != stemInstrumentalEffect
+            this.stemVocalEffect != stemVocalEffect || this.stemInstrumentalEffect != stemInstrumentalEffect ||
+            this.aiDirector != aiDirector || this.adaptiveCurves != adaptiveCurves
         ) cancelTransition()
+        this.aiDirector = aiDirector
+        this.adaptiveCurves = adaptiveCurves
+        adaptiveCache.clear()
+        adaptiveRequest = null
         this.stemVocalEffect = stemVocalEffect
         this.stemInstrumentalEffect = stemInstrumentalEffect
         this.minBeatGridConfidence = minBeatGridConfidence
@@ -1071,6 +1090,71 @@ class AutomixPlayer private constructor(
         }
         active.volume = userVolume * focusVolume * activeEnvelope * activeTrim
         standby.volume = userVolume * focusVolume * standbyEnvelope * standbyTrim
+        overlayOutgoingEnvelope = activeEnvelope * activeTrim
+        overlayIncomingEnvelope = standbyEnvelope * standbyTrim
+    }
+
+    private var overlayOutgoingEnvelope = 1f
+    private var overlayIncomingEnvelope = 0f
+    private var overlayBase: OverlayTiming? = null
+    private var overlayCurve: List<AutomationLevels> = emptyList()
+
+    private fun fadeGainsAt(progress: Float): AutomixMath.Volumes {
+        activeDesign?.let {
+            val (out, inc) = TransitionDesignMath.volume(it.volume, progress, activeFadeDurationMs, it.clock)
+            return AutomixMath.Volumes(out, inc)
+        }
+        return legacyFadeGainsAt(progress)
+    }
+
+    private fun legacyFadeGainsAt(progress: Float): AutomixMath.Volumes = when (activeTransitionStyle) {
+        "fade" -> AutomixMath.Volumes(1f - progress, progress)
+        "exponential_fade" -> complementaryFadeGains(
+            VolumeCurve.Exponential(FadeCurveSettings.exponentialStrength(fadeCurveIntensity)),
+            progress
+        )
+        "s_curve_fade" -> complementaryFadeGains(
+            VolumeCurve.SCurve(FadeCurveSettings.sCurveSteepness(fadeCurveIntensity)),
+            progress
+        )
+        "rise" -> AutomixMath.equalPower(progress * progress)
+        else -> AutomixMath.equalPower(progress)
+    }
+
+    private fun predictedLevels(progress: Float): AutomationLevels {
+        activeDesign?.let { return DesignAutomation.levels(it, progress, activeFadeDurationMs) }
+        val gains = if (vinylBrakeTransition) {
+            val start = vinylBrakeStart()
+            AutomixMath.Volumes(1f - ((progress - start) / (1f - start)).coerceIn(0f, 1f), 0f)
+        } else fadeGainsAt(progress)
+        return LiveAutomation.levels(
+            activeEffectPlan.effects, progress,
+            gains.outgoing, gains.incoming,
+        )
+    }
+
+    private fun beginOverlayTiming(
+        outgoingGrid: BeatPhaseAligner.Grid?,
+        incomingGrid: BeatPhaseAligner.Grid?,
+        durationMs: Long,
+    ) {
+        fun grid(g: BeatPhaseAligner.Grid?) = g?.takeIf { it.beatPeriodMs.isFinite() && it.beatPeriodMs > 0.0 }
+            ?.let { OverlayBeatGrid(it.phaseOffsetMs, it.beatPeriodMs) }
+        val speed = if (vinylBrakeTransition) 1f else matchedSpeed
+        val outStart = active.currentPosition.coerceAtLeast(0L)
+        val inStart = standby.currentPosition.coerceAtLeast(0L)
+        overlayBase = OverlayTiming(
+            outgoingStartMs = outStart,
+            outgoingEndMs = outStart + durationMs,
+            incomingStartMs = inStart,
+            incomingSpanMs = (durationMs * speed).toLong(),
+            speed = speed,
+            outgoingGrid = grid(outgoingGrid),
+            incomingGrid = grid(incomingGrid),
+            publishedAtMs = 0L,
+            playing = false,
+        )
+        overlayCurve = List(OVERLAY_CURVE_POINTS) { predictedLevels(it / (OVERLAY_CURVE_POINTS - 1f)) }
     }
 
     private fun recordTransient(isA: Boolean, event: PcmTransientAudioProcessor.Transient) {
@@ -1135,8 +1219,47 @@ class AutomixPlayer private constructor(
         return ObservedBeatGrid.edgeGrid(decks.analysisCache?.peekSelected(key)?.edgeAnalysis, outgoing)
     }
 
-    private fun cancelTransition() {
-        if (isCrossfading) {
+    private fun publishTransitionOverlay(progress: Float) {
+        val snapshot = mutableTransitionExplanation.value ?: return
+        val out = active.currentMediaItem ?: return
+        val inc = standby.currentMediaItem ?: return
+        fun deck(item: MediaItem, player: ExoPlayer, bpm: Float?, key: String?) = OverlayDeck(
+            mediaId = item.mediaId,
+            title = item.mediaMetadata.title?.toString(),
+            artist = item.mediaMetadata.artist?.toString(),
+            artworkUri = item.mediaMetadata.artworkUri,
+            uri = com.siw.plug.ui.components.resolveBeatGridUri(item),
+            bpm = bpm,
+            camelotKey = key,
+            durationMs = player.duration.coerceAtLeast(0L),
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+        )
+        TransitionOverlayBus.publish(
+            TransitionOverlayState(
+                generation = snapshot.generation,
+                outgoing = deck(out, active, snapshot.outgoingBpm, snapshot.outgoingKey),
+                incoming = deck(inc, standby, snapshot.incomingBpm, snapshot.incomingKey),
+                progress = progress,
+                transitionMs = snapshot.durationMs,
+                bars = TransitionOverlayMath.bars(snapshot.durationMs, snapshot.outgoingBpm),
+                effectIds = snapshot.effects
+                    .filter { it.selectionStatus == EffectSelectionStatus.SELECTED }
+                    .map { it.effectId } + snapshot.transitionStyle,
+                timing = overlayBase?.copy(publishedAtMs = SystemClock.elapsedRealtime(), playing = true),
+                liveLevels = activeDesign?.let {
+                    DesignAutomation.levels(it, progress, activeFadeDurationMs).copy(
+                        highsOut = overlayOutgoingEnvelope.coerceIn(0f, 1f),
+                        highsIn = overlayIncomingEnvelope.coerceIn(0f, 1f),
+                    )
+                } ?: LiveAutomation.levels(
+                    activeEffectPlan.effects, progress, overlayOutgoingEnvelope, overlayIncomingEnvelope,
+                ),
+                curve = overlayCurve,
+            )
+        )
+    }
+
+    private fun cancelTransition() {        if (isCrossfading) {
             mutableTransitionExplanation.value = null
             explanationQueue = null
         }
@@ -1145,9 +1268,11 @@ class AutomixPlayer private constructor(
         }
         releaseGainOwnership()
         resetStemTransition()
+        activeDesign = null
         loudnessPlan = null
         observedExecutionEffects.clear()
         mutableRuntimeTelemetry.value = null
+        TransitionOverlayBus.publish(null)
         decks.factoryA.djTransitionAudioProcessor.bypass()
         decks.factoryB.djTransitionAudioProcessor.bypass()
         if (vinylBrakeTransition) {
@@ -1352,19 +1477,7 @@ class AutomixPlayer private constructor(
                     active.playbackParameters = PlaybackParameters(outgoingSpeed, active.playbackParameters.pitch)
                 }
             } else {
-                val gains = when (activeTransitionStyle) {
-                    "fade" -> AutomixMath.Volumes(1f - progress, progress)
-                    "exponential_fade" -> complementaryFadeGains(
-                        VolumeCurve.Exponential(FadeCurveSettings.exponentialStrength(fadeCurveIntensity)),
-                        progress
-                    )
-                    "s_curve_fade" -> complementaryFadeGains(
-                        VolumeCurve.SCurve(FadeCurveSettings.sCurveSteepness(fadeCurveIntensity)),
-                        progress
-                    )
-                    "rise" -> AutomixMath.equalPower(progress * progress)
-                    else -> AutomixMath.equalPower(progress)
-                }
+                val gains = fadeGainsAt(progress)
                 activeGain = gains.outgoing
                 standbyGain = gains.incoming
                 if (activeTransitionStyle == "tremolo_fade") {
@@ -1378,6 +1491,7 @@ class AutomixPlayer private constructor(
             }
             applyVolumes()
             updateEffectExecutionTelemetry()
+            publishTransitionOverlay(progress)
             if (progress >= 1f && stemPlayer.isRunning && !stemPlayer.mainDone) {
                 if (stemHandoffDeadlineMs == 0L) stemHandoffDeadlineMs = now + STEM_HANDOFF_WAIT_MS
                 if (now < stemHandoffDeadlineMs) return
@@ -1435,13 +1549,13 @@ class AutomixPlayer private constructor(
                 active.currentPosition.toDouble(), standby.currentPosition.toDouble(),
                 minBeatGridConfidence,
             )
-        val automaticDecision = if (transitionStyle == "auto") {
+        val automaticDecision = if (transitionStyle == "auto" && !aiDirector) {
             AutomixEffectSelector.decide(
                 outBpm, inBpm, phaseAlignment != null,
                 outgoing.vocalEnergy, incoming.vocalEnergy
             )
         } else null
-        activeTransitionStyle = automaticDecision?.style ?: transitionStyle
+        activeTransitionStyle = if (aiDirector) "smooth" else automaticDecision?.style ?: transitionStyle
         vinylBrakeTransition = activeTransitionStyle == "vinyl_brake"
         loopTransitionFallbackReason = null
         if (activeTransitionStyle == "loop_transition") {
@@ -1521,6 +1635,22 @@ class AutomixPlayer private constructor(
             nextItem = null
             return
         }
+        if (aiDirector && adaptiveCurves) {
+            val nominalStart = transitionEnd - requestedFadeDuration - END_MARGIN_MS
+            val untilStart = nominalStart - active.currentPosition
+            if (AdaptiveLookahead.shouldTrigger(untilStart)) {
+                val estimate = if (beatmatchEnabled && !vinylBrakeTransition) {
+                    BeatPhaseAligner.align(
+                        outBpm, inBpm, outgoingGrid, incomingGrid,
+                        nominalStart.toDouble(), standby.currentPosition.toDouble(), minBeatGridConfidence,
+                    ) ?: phaseAlignment
+                } else null
+                maybePrecomputeAdaptive(
+                    outgoing, incoming, observedOutgoingGrid, nominalStart, requestedFadeDuration, untilStart,
+                    estimate?.incomingSpeed ?: 1f, estimate?.startDelayMs?.let { ceil(it).toLong() } ?: 0L,
+                )
+            }
+        }
         if (remaining > requestedFadeDuration + END_MARGIN_MS || remaining <= END_MARGIN_MS) return
 
         val activeSession = active.audioSessionId
@@ -1562,12 +1692,24 @@ class AutomixPlayer private constructor(
             nextItem = null
             return
         }
+        activeFadeDurationMs = fadeDuration
+        val plannedDesign = if (aiDirector) planDesign(outgoing, incoming, observedOutgoingGrid, fadeDuration) else null
+        activeDesign = if (plannedDesign != null && adaptiveCurves) {
+            adaptiveCache.take(
+                active.currentMediaItem?.mediaId.orEmpty(), standby.currentMediaItem?.mediaId.orEmpty(),
+                active.currentPosition, fadeDuration, standby.currentPosition, plannedDesign,
+            ) ?: plannedDesign
+        } else plannedDesign
+        adaptiveCache.clear()
+        adaptiveRequest = null
         val stemDecision = decideStemTransition(fadeDuration, outgoing, incoming, observedOutgoingGrid, observedIncomingGrid)
         standby.playbackParameters = PlaybackParameters(
             if (vinylBrakeTransition) 1f else matchedSpeed,
             active.playbackParameters.pitch
         )
-        activeEffectPlan = TransitionEffectPlan.create(activeTransitionStyle, additionalEffects, effectIntensity / 100f)
+        activeEffectPlan = TransitionEffectPlan.create(
+            activeTransitionStyle, if (activeDesign != null) emptySet() else additionalEffects, effectIntensity / 100f,
+        )
         observedExecutionEffects.clear()
         if (activeEffectPlan.rejected.isNotEmpty()) {
             Log.w(TAG, "Transition filter conflict; skipped ${activeEffectPlan.rejected}")
@@ -1585,6 +1727,7 @@ class AutomixPlayer private constructor(
         transitionProgress = 0f
         transition.start(fadeDuration, SystemClock.elapsedRealtime())
         transition.pause(SystemClock.elapsedRealtime())
+        beginOverlayTiming(observedOutgoingGrid, observedIncomingGrid, fadeDuration)
         transitionStartActiveFrames = activeDjFilter.runtimeSnapshot().processedFrames
         transitionStartStandbyFrames = standbyDjFilter.runtimeSnapshot().processedFrames
         val outgoingItem = active.currentMediaItem
@@ -1612,7 +1755,9 @@ class AutomixPlayer private constructor(
                 incomingTitle = incomingItem.mediaMetadata.title?.toString(),
                 durationMs = fadeDuration,
                 transitionStyle = activeTransitionStyle,
-                transitionReasons = automaticDecision?.reasons ?: listOf(EffectDecisionReason.USER_PRESET),
+                transitionReasons = if (activeDesign != null) emptyList()
+                    else automaticDecision?.reasons ?: listOf(EffectDecisionReason.USER_PRESET),
+                aiDesignLines = activeDesign?.let { it.summaryLines() + it.reasons } ?: emptyList(),
                 selectorDifferencePercent = automaticDecision?.differencePercent,
                 selectorThresholdPercent = automaticDecision?.thresholdPercent,
                 selectorRisingPercent = automaticDecision?.risingPercent,
@@ -1646,6 +1791,8 @@ class AutomixPlayer private constructor(
                     maxOf(outNative.analyzerVersion, inNative.analyzerVersion) else null,
                 energyDifferenceDb = TransitionExplanationEngine.energyDifferenceDb(outLufs, inLufs, rmsDifferenceDb),
             )
+            activeDesign?.takeIf { adaptiveCurves && it.adaptive == null }
+                ?.let { launchAdaptiveAnalysis(it, outgoingItem, incomingItem) }
             gainOwnershipRegistry.beginGeneration(generation)
             gainOwnershipGeneration = generation
             if (activeTransitionStyle != "vinyl_brake") {
@@ -1692,7 +1839,159 @@ class AutomixPlayer private constructor(
         standby.playWhenReady = true
     }
 
+    /** Drives both decks' DSP from the AI-selected four-category design (EQ, filter, echo/reverb). */
+    private fun applyDesign(design: TransitionDesign, progress: Float) {
+        val frame = TransitionDesignMath.frame(design, progress, activeFadeDurationMs)
+        val delayMs = design.delayMs()?.coerceIn(1f, 2000f)
+        fun apply(deck: DjTransitionAudioProcessor, d: DeckDesign) {
+            deck.filterQ = d.filterQ.toDouble()
+            deck.setBassGain(d.bass.coerceIn(0f, 1f))
+            deck.setTransitionEq(1f, d.mid.coerceIn(0f, 1f), d.high.coerceIn(0f, 1f))
+            when {
+                d.highPassHz > 0f -> deck.setFilter(DjTransitionAudioProcessor.Type.HIGH_PASS, d.highPassHz)
+                d.lowPassHz > 0f -> deck.setFilter(DjTransitionAudioProcessor.Type.LOW_PASS, d.lowPassHz)
+                else -> deck.setFilter(DjTransitionAudioProcessor.Type.HIGH_PASS, TransitionDesignMath.MIN_HZ, 0f)
+            }
+        }
+        apply(activeDjFilter, frame.outgoing)
+        apply(standbyDjFilter, frame.incoming)
+        if (design.time.echo && delayMs != null) {
+            activeDjFilter.setEcho(
+                delayMs, frame.outgoing.echoFeedback, frame.outgoing.echoWet.coerceIn(0f, 1f),
+                frame.outgoing.echoDry.coerceIn(0f, 1f),
+            )
+        }
+        if (design.time.reverb) activeDjFilter.setReverb(frame.outgoing.reverbWet.coerceIn(0f, 1f))
+    }
+
+    /**
+     * Decodes the exact outgoing/incoming slices in the background and reshapes the curves once the envelopes are
+     * ready; until then (and when the setting is off) the preset non-linear curves play.
+     */
+    private suspend fun computeAdaptive(
+        planned: TransitionDesign, outUri: android.net.Uri, inUri: android.net.Uri, outStartMs: Long, inStartMs: Long,
+        durationMs: Long, speed: Float,
+    ): TransitionDesign {
+        fun envelope(bands: WaveformBands, requestedStartMs: Long): SliceEnvelope {
+            val skip = ((requestedStartMs - bands.startMs) * WaveformBands.BINS_PER_SECOND / 1000L)
+                .toInt().coerceIn(0, bands.size)
+            return SliceEnvelope(
+                bands.low.copyOfRange(skip, bands.size), bands.mid.copyOfRange(skip, bands.size),
+                bands.high.copyOfRange(skip, bands.size),
+            )
+        }
+        val span = (durationMs * speed).toLong()
+        val (out, inc) = withContext(Dispatchers.IO) {
+            WaveformBandExtractor.bandsFrom(decks.context, outUri, outStartMs, durationMs) to
+                WaveformBandExtractor.bandsFrom(decks.context, inUri, inStartMs, span)
+        }
+        return AdaptiveCurves.adapt(planned, envelope(out, outStartMs), envelope(inc, inStartMs), durationMs, speed)
+    }
+
+    /**
+     * Runs 2.5-3 s before the scheduled start: decodes the slices and caches the shaped design so it is
+     * applied from t = 0. Falls back to [launchAdaptiveAnalysis] when nothing usable is cached at the start.
+     */
+    private fun maybePrecomputeAdaptive(
+        outgoing: ResolvedTrackAudioMetadata,
+        incoming: ResolvedTrackAudioMetadata,
+        outgoingGrid: BeatPhaseAligner.Grid?,
+        nominalStartPos: Long,
+        requestedFadeMs: Long,
+        untilStartMs: Long,
+        speed: Float,
+        startDelayMs: Long,
+    ) {
+        if (!aiDirector || !adaptiveCurves || !AdaptiveLookahead.shouldTrigger(untilStartMs)) return
+        val outItem = active.currentMediaItem ?: return
+        val inItem = standby.currentMediaItem ?: return
+        val outUri = outItem.localConfiguration?.uri ?: return
+        val inUri = inItem.localConfiguration?.uri ?: return
+        val startMs = nominalStartPos + startDelayMs
+        val duration = requestedFadeMs - startDelayMs
+        if (duration <= 0L) return
+        val last = adaptiveRequest
+        if (last != null && last.outgoingId == outItem.mediaId && last.incomingId == inItem.mediaId &&
+            kotlin.math.abs(last.transitionStartMs - startMs) <= AdaptiveLookahead.TOLERANCE_MS
+        ) return
+        val inStart = standby.currentPosition.coerceAtLeast(0L)
+        val key = AdaptiveKey(outItem.mediaId, inItem.mediaId, startMs)
+        adaptiveRequest = key
+        val planned = planDesign(outgoing, incoming, outgoingGrid, duration, startMs)
+        scope.launch {
+            try {
+                val shaped = computeAdaptive(planned, outUri, inUri, startMs, inStart, duration, speed)
+                adaptiveCache.put(PrecomputedAdaptive(
+                    key, shaped, duration, inStart, shaped.reasons.drop(planned.reasons.size),
+                ))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Adaptive pre-computation failed; will analyse at start", e)
+            }
+        }
+    }
+
+    private fun launchAdaptiveAnalysis(planned: TransitionDesign, outItem: MediaItem, inItem: MediaItem) {
+        val base = overlayBase ?: return
+        val outUri = outItem.localConfiguration?.uri ?: return
+        val inUri = inItem.localConfiguration?.uri ?: return
+        val duration = activeFadeDurationMs
+        scope.launch {
+            val shaped = try {
+                computeAdaptive(planned, outUri, inUri, base.outgoingStartMs, base.incomingStartMs, duration, base.speed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Adaptive curve analysis failed; keeping preset curves", e)
+                return@launch
+            }
+            if (activeDesign !== planned) return@launch
+            activeDesign = shaped
+            overlayCurve = List(OVERLAY_CURVE_POINTS) { predictedLevels(it / (OVERLAY_CURVE_POINTS - 1f)) }
+            mutableTransitionExplanation.value = mutableTransitionExplanation.value?.let {
+                it.copy(aiDesignLines = shaped.summaryLines() + shaped.reasons)
+            }
+        }
+    }
+
+    private fun designEnergyDeltaDb(): Float? {
+        fun lufs(item: androidx.media3.common.MediaItem?): Double? = item?.let {
+            measuredLufs(it) ?: BeatGridMemoryStore.analysisFor(it)?.takeIf { a -> a.hasRhythm }?.integratedLufs
+        }
+        val out = lufs(active.currentMediaItem) ?: return null
+        val inc = lufs(standby.currentMediaItem) ?: return null
+        return (inc - out).toFloat()
+    }
+
+    private fun planDesign(
+        outgoing: ResolvedTrackAudioMetadata,
+        incoming: ResolvedTrackAudioMetadata,
+        outgoingGrid: BeatPhaseAligner.Grid?,
+        durationMs: Long,
+        outStartMs: Long = active.currentPosition.coerceAtLeast(0L),
+    ): TransitionDesign {
+        val clock = outgoingGrid?.takeIf { it.beatPeriodMs.isFinite() && it.beatPeriodMs > 0.0 }?.let {
+            val outStart = outStartMs.toDouble()
+            val first = (((it.phaseOffsetMs - outStart) % it.beatPeriodMs) + it.beatPeriodMs) % it.beatPeriodMs
+            BeatClock(first, it.beatPeriodMs)
+        }
+        return AiTransitionDirector.plan(DirectorInput(
+            outgoingBpm = (ObservedBeatGrid.bpm(outgoingGrid) ?: outgoing.bpm),
+            incomingBpm = incoming.bpm,
+            outgoingKey = outgoing.camelotKey,
+            incomingKey = incoming.camelotKey,
+            outgoingVocal = outgoing.vocalEnergy,
+            incomingVocal = incoming.vocalEnergy,
+            energyDeltaDb = designEnergyDeltaDb(),
+            durationMs = durationMs,
+            clock = clock,
+            manualGrid = manualGrid(active) != null,
+        ))
+    }
+
     private fun applyEffectPlan(progress: Float) {
+        activeDesign?.let { applyDesign(it, progress); return }
         val bassOwned = activeEffectPlan.effects.any { it.effect == TransitionEffect.BASS_SWAP }
         val midOwned = activeEffectPlan.effects.any { it.effect == TransitionEffect.VOCAL_SWAP }
         for (scheduled in activeEffectPlan.effects) {
@@ -1772,9 +2071,11 @@ class AutomixPlayer private constructor(
             ))
         }
         transition.complete(now)
+        TransitionOverlayBus.publish(null)
         releaseGainOwnership()
         resetStemTransition(keepTail = true)
         activeEffectPlan = TransitionEffectPlan.create("smooth", emptySet())
+        activeDesign = null
         decks.factoryA.djTransitionAudioProcessor.bypass()
         decks.factoryB.djTransitionAudioProcessor.bypass()
         activeGain = 1f
@@ -2118,7 +2419,17 @@ class AutomixPlayer private constructor(
             else -> AutoMixEffect.CROSSFADE
         }
         val stemAutoMixEffect = checkNotNull(AutoMixEffect.fromId(effect.id))
-        val routes = if (vinylBrakeTransition) StemRoutes.NONE else StemRouting.resolve(
+        val routes = if (vinylBrakeTransition) StemRoutes.NONE else activeDesign?.let { design ->
+            // Colour-to-stem routing: white (time FX) rings the vocal stem; the rest is rendered by the design curves.
+            StemRoutes(
+                vocal = when {
+                    design.time.echo -> StemRoute.ECHO_OUT
+                    design.time.reverb -> StemRoute.REVERB_TAIL
+                    else -> StemRoute.NONE
+                }.takeIf { design.time.rings } ?: StemRoute.NONE,
+                instrumental = StemRoute.NONE,
+            )
+        } ?: StemRouting.resolve(
             activeTransitionStyle, additionalEffects, stemVocalEffect, stemInstrumentalEffect,
         )
         val requested = if (effect == StemEffect.VINYL_BRAKE) listOf(stemAutoMixEffect) else {
@@ -2177,6 +2488,8 @@ class AutomixPlayer private constructor(
                 incomingSpeed = { p -> AutomixMath.rampSpeed(matchedSpeed, p) },
                 routes = stemRoutes, bpm = stemBpm, effectIntensity = effectIntensity / 100f,
                 brakeStart = vinylBrakeStart(),
+                design = activeDesign?.let { { p: Float -> TransitionDesignMath.frame(activeDesign ?: it, p, activeFadeDurationMs) } },
+                designBeatFraction = activeDesign?.time?.beatFraction?.takeIf { it > 0f } ?: 0.5f,
                 outgoingTrim = { p ->
                     outgoingReplayGain * (plan?.let { LoudnessMatcher.outgoingTrim(it.outgoingGain, p) } ?: 1f)
                 },

@@ -16,6 +16,7 @@
     <string name="transition_info_active">In progress</string>
     <string name="transition_info_completed">Completed</string>
     <string name="transition_info_overview">Transition overview</string>
+    <string name="transition_info_ai_design">AI transition design</string>
     <string name="transition_info_type">Transition type</string>
     <string name="transition_info_outgoing">Outgoing track</string>
     <string name="transition_info_incoming">Incoming track</string>

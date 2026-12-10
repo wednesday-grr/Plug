@@ -244,7 +244,7 @@ class PlayerBottomSheet private constructor(
                         if (backEvent == null || backEvent.progress == 0f
                             || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
                         ) {
-                            fullPlayer.bottomSheetFullLyricView.fadOutAnimation(FullBottomSheet.LYRIC_FADE_TRANSITION_SEC)
+                            fullPlayer.closeLyrics()
                             return
                         }
                         @SuppressLint("RestrictedApi")
@@ -252,7 +252,7 @@ class PlayerBottomSheet private constructor(
                             backEvent,
                             object : AnimatorListenerAdapter() {
                                 override fun onAnimationStart(animation: Animator) {
-                                    fullPlayer.bottomSheetFullLyricView.fadOutAnimation(FullBottomSheet.LYRIC_FADE_TRANSITION_SEC)
+                                    fullPlayer.closeLyrics()
                                 }
                             })
                     } else {

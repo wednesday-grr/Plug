@@ -1253,6 +1253,8 @@
         <item>essentia</item>
     </string-array>
     <string name="settings_automix_enabled">Enable Automix</string>
+    <string name="settings_automix_adaptive_curves">Adaptive transition curves</string>
+    <string name="settings_automix_adaptive_curves_summary">Curves reshape around vocals, bass drops and track energy in real time. Turn off for fixed preset curves.</string>
     <string name="settings_automix_description">Crossfade between tracks. Audio offload is disabled while Automix is enabled.</string>
     <string name="settings_automix_beatmatch">DJ beatmatching / tempo sync</string>
     <string name="settings_automix_duration">Crossfade duration (seconds)</string>
@@ -1648,4 +1650,6 @@ supporting local search. This string is displayed in the search bar when using G
     <string name="settings_lyric_cat_spring_primary">Advanced spring animation: main lyrics</string>
     <string name="settings_lyric_cat_spring_background">Advanced spring animation: background lyrics</string>
     <string name="settings_lyric_cat_spring_scroll">Advanced spring animation: scrolling</string>
+    <string name="transition_bars">%d bars</string>
+    <string name="transition_bpm">%d bpm</string>
 </resources>

@@ -3,6 +3,7 @@ package com.siw.plug.logic.utils.automix.stems
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import com.siw.plug.logic.utils.automix.DesignFrame
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -75,6 +76,8 @@ class StemPlayer(
         bpm: Float = 120f,
         effectIntensity: Float = 1f,
         brakeStart: Float = StemTransitionMath.DEFAULT_BRAKE_START,
+        design: ((progress: Float) -> DesignFrame)? = null,
+        designBeatFraction: Float = 0.5f,
         onFinished: () -> Unit,
     ) {
         check(!current.get()) { "StemPlayer already running" }
@@ -137,7 +140,13 @@ class StemPlayer(
                 fun progressAt(f: Long) = ((base + f).toFloat() / durationFrames).coerceIn(0f, 1f)
                 fun rawGains(f: Long): StemGains {
                     val progress = progressAt(f)
-                    var g = StemTransitionMath.gains(effect, progress, brakeStart)
+                    val frame = design?.invoke(progress)
+                    var g = if (frame != null) {
+                        // AI design: volume curve on vocals and bed, EQ curve on the isolated bass stem.
+                        val o = frame.outgoing
+                        val n = frame.incoming
+                        StemGains(o.volume, o.volume, n.volume, n.volume, o.volume * o.bass, n.volume * n.bass)
+                    } else StemTransitionMath.gains(effect, progress, brakeStart)
                     if (bassSwap) g = StemTransitionMath.bassSwap(g, progress, effectIntensity, durationFrames)
                     val o = outgoingTrim(progress) * leadIn(f)
                     val i = incomingTrim(progress) * leadOut(f)
@@ -146,7 +155,7 @@ class StemPlayer(
                         g.aBass * o, g.bBass * i,
                     )
                 }
-                if (activeRoutes.anyActive) {
+                if (activeRoutes.anyActive && design == null) {
                     // Ringing stems feed the effect with an un-gained send so the echo/reverb tail outlives the dry fade.
                     fun wrap(src: StemSource, route: StemRoute, isOutgoing: Boolean, pick: (StemGains) -> Float): StemSource {
                         if (route == StemRoute.NONE) return src
@@ -166,6 +175,33 @@ class StemPlayer(
                     bVocal = wrap(bVocal, activeRoutes.vocal, false) { it.bVocal }
                     bInst = wrap(bInst, instrumentalRoute, false) { it.bInstrumental }
                     bBass = wrap(bBass, bassRoute, false) { it.bBass }
+                }
+                if (design != null && !vinyl) {
+                    // Colour-to-stem routing: white (time FX) on the outgoing vocal, magenta (filter) on the instrumental bed.
+                    val safeBpm = bpm.takeIf { it.isFinite() && it in 30f..300f } ?: 120f
+                    aVocal = ProcessedStemSource(aVocal, StemEffectProcessor(), StemEffectConfigurator { p, f ->
+                        val progress = progressAt(f)
+                        val d = design(progress).outgoing
+                        p.highPassHz = 0f; p.lowPassHz = 0f; p.bassKeep = 1f; p.tremoloDepth = 0f
+                        p.echoWet = d.echoWet; p.reverbWet = d.reverbWet; p.dry = 1f; p.send = 1f
+                        if (d.echoWet > 0f) {
+                            p.echoDelayFrames = (60_000f / safeBpm * designBeatFraction * StemMath.SAMPLE_RATE / 1000f).toInt()
+                            p.echoFeedback = d.echoFeedback
+                        }
+                        if (ringVocal) {
+                            p.dry = rawGains(f).aVocal
+                            p.send = leadIn(f) * (1f - ((progress - 0.75f) / 0.25f).coerceIn(0f, 1f))
+                        }
+                    })
+                    fun bed(src: StemSource, outgoingDeck: Boolean) =
+                        ProcessedStemSource(src, StemEffectProcessor(), StemEffectConfigurator { p, f ->
+                            val frame = design(progressAt(f))
+                            val d = if (outgoingDeck) frame.outgoing else frame.incoming
+                            p.highPassHz = d.highPassHz; p.lowPassHz = d.lowPassHz; p.bassKeep = 1f; p.tremoloDepth = 0f
+                            p.echoWet = 0f; p.reverbWet = 0f; p.dry = 1f; p.send = 1f
+                        })
+                    aInst = bed(aInst, true)
+                    bInst = bed(bInst, false)
                 }
                 val mixer = StemMixer(aVocal, aInst, aBass, bVocal, bInst, bBass) { f ->
                     val g = rawGains(f)

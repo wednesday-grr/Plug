@@ -140,6 +140,9 @@ import com.siw.plug.logic.utils.ReplayGainUtil
 import com.siw.plug.logic.utils.SemanticLyrics
 import com.siw.plug.logic.utils.SpicyLyricsAttribution
 import com.siw.plug.logic.utils.SpicyLyricsClient
+import com.siw.plug.logic.utils.LyricsWaterfall
+import com.siw.plug.logic.utils.isCommunity
+import com.siw.plug.logic.utils.loadSpicyLyrics
 import com.siw.plug.logic.utils.SpicyLyricsResult
 import com.siw.plug.logic.utils.automix.AutomixOffloadPolicy
 import com.siw.plug.logic.utils.automix.AutomixPlayer
@@ -1048,7 +1051,8 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
             key == "automix_bass_boost_gain_db" || key == "automix_bass_boost_frequency_hz" ||
             key == "automix_energy_matching" || key == "automix_stem_transitions" ||
             key == com.siw.plug.logic.utils.automix.BeatGridConfidenceSetting.KEY ||
-            key == "automix_stem_vocal_effect" || key == "automix_stem_instrumental_effect"
+            key == "automix_stem_vocal_effect" || key == "automix_stem_instrumental_effect" ||
+            key == "automix_adaptive_curves"
         ) {
             automixSettings.settings.value.let { settings ->
                 automixPlayer?.updateAutomixConfig(
@@ -1058,7 +1062,8 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
                     settings.loopTransitionBeats, settings.fadeCurveIntensityPercent,
                     settings.loudnessMatchingEnabled, settings.agcEnabled, settings.bassBoost,
                     settings.energyMatchingEnabled, settings.stemTransitionsEnabled,
-                    settings.minBeatGridConfidence, settings.stemVocalEffect, settings.stemInstrumentalEffect
+                    settings.minBeatGridConfidence, settings.stemVocalEffect, settings.stemInstrumentalEffect,
+                    aiDirector = true, adaptiveCurves = settings.adaptiveCurves,
                 )
             }
         } else if (key == "offload") {
@@ -1240,7 +1245,8 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
                     it.effectIntensityPercent, it.loopTransitionBeats, it.fadeCurveIntensityPercent,
                     it.loudnessMatchingEnabled, it.agcEnabled, it.bassBoost, it.energyMatchingEnabled,
                     it.stemTransitionsEnabled, it.minBeatGridConfidence,
-                    it.stemVocalEffect, it.stemInstrumentalEffect
+                    it.stemVocalEffect, it.stemInstrumentalEffect, aiDirector = true,
+                    adaptiveCurves = it.adaptiveCurves,
                 )
             }
             newAutomix.onActiveDeckChanged = { outgoing, incoming ->
@@ -1496,6 +1502,7 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
                         putLong("duration", snapshot.durationMs)
                         putString("style", snapshot.transitionStyle)
                         putStringArrayList("style_reasons", ArrayList(snapshot.transitionReasons.map { it.name }))
+                        putStringArrayList("ai_design_lines", ArrayList(snapshot.aiDesignLines))
                         snapshot.selectorDifferencePercent?.let { putFloat("selector_difference", it) }
                         snapshot.selectorThresholdPercent?.let { putFloat("selector_threshold", it) }
                         snapshot.selectorRisingPercent?.let { putFloat("selector_rising", it) }
@@ -2184,65 +2191,68 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
             }
         }
         val apiKey = prefs.getString("spicy_lyrics_api_key", null)?.trim()
-        if (lrc == null && prefs.getBoolean("spicy_lyrics_enabled", false) &&
-            !apiKey.isNullOrEmpty() && mediaId != null
-        ) {
-            val isrc = trackMetadata?.let(::extractIsrc)
-            val cacheKey = "spicy:media:$mediaId"
-            val client = SpicyLyricsClient(apiKey)
-            var responseJson = lyricsResponseCache.get(cacheKey)
-            var result: SpicyLyricsResult? = null
-            try {
-                result = responseJson?.let(client::parse)
-                if (result == null) {
-                    if (responseJson != null) {
-                        lyricsResponseCache.remove(cacheKey)
-                    }
-                    responseJson = client.lookup(isrc, trackTitle, trackArtist, durationMs)
-                    if (responseJson != null) {
-                        result = client.parse(responseJson)
-                        if (result != null) {
-                            lyricsResponseCache.put(cacheKey, responseJson)
-                        }
-                    }
-                }
-            } catch (e: java.io.IOException) {
-                Log.w(TAG, "Spicy Lyrics lookup failed: ${e.message}")
-            } catch (e: org.json.JSONException) {
-                Log.w(TAG, "Spicy Lyrics response could not be parsed: ${e.message}")
-            }
-            lrc = result?.lyrics
-            attribution = result?.attribution
-        }
-        if (lrc == null && prefs.getBoolean("lrclib_enabled", true) &&
-            !trackTitle.isNullOrBlank() && !trackArtist.isNullOrBlank() && mediaId != null
-        ) {
-            val cacheKey = "lrclib:media:$mediaId"
-            val parserOptions = options
-            val cached = lyricsResponseCache.get(cacheKey)
-            try {
-                var response = cached
-                lrc = response?.let {
-                    com.siw.plug.logic.utils.LrcUtils.parseLyrics(
-                        it, format?.sampleMimeType, parserOptions, null
+        if (lrc == null && mediaId != null) {
+            val spicyEnabled = prefs.getBoolean("spicy_lyrics_enabled", false) && !apiKey.isNullOrEmpty()
+            val spicy: SpicyLyricsResult? by lazy {
+                if (!spicyEnabled) return@lazy null
+                try {
+                    loadSpicyLyrics(
+                        SpicyLyricsClient(apiKey!!), lyricsResponseCache, mediaId,
+                        trackMetadata?.let(::extractIsrc), trackTitle, trackArtist, durationMs
                     )
+                } catch (e: java.io.IOException) {
+                    Log.w(TAG, "Spicy Lyrics lookup failed: ${e.message}")
+                    null
+                } catch (e: org.json.JSONException) {
+                    Log.w(TAG, "Spicy Lyrics response could not be parsed: ${e.message}")
+                    null
                 }
-                if (lrc == null) {
-                    response = LrclibClient().lookup(trackTitle, trackArtist, durationMs)
-                    if (response != null) {
-                        lrc = com.siw.plug.logic.utils.LrcUtils.parseLyrics(
-                            response, format?.sampleMimeType, parserOptions, null
-                        )
-                        if (lrc != null) lyricsResponseCache.put(cacheKey, response)
-                    }
+            }
+            val resolved = LyricsWaterfall.resolve(
+                community = { spicy?.takeIf { it.isCommunity } },
+                commercial = { spicy?.takeIf { !it.isCommunity } },
+                lrclib = {
+                    if (prefs.getBoolean("lrclib_enabled", true) &&
+                        !trackTitle.isNullOrBlank() && !trackArtist.isNullOrBlank()
+                    ) fetchLrclibLyrics(
+                        mediaId, trackTitle, trackArtist, durationMs, format?.sampleMimeType, options
+                    ) else null
                 }
-            } catch (e: java.io.IOException) {
-                Log.w(TAG, "LRCLIB lookup failed: ${e.message}")
-            } catch (e: org.json.JSONException) {
-                Log.w(TAG, "LRCLIB response could not be parsed: ${e.message}")
+            )
+            when (val found = resolved?.second) {
+                is SpicyLyricsResult -> {
+                    lrc = found.lyrics
+                    attribution = found.attribution
+                }
+                is SemanticLyrics -> lrc = found
             }
         }
         return lrc to attribution
+    }
+
+    private fun fetchLrclibLyrics(
+        mediaId: String, title: String, artist: String, durationMs: Long?,
+        mimeType: String?, options: LrcParserOptions
+    ): SemanticLyrics? {
+        val cacheKey = "lrclib:media:$mediaId"
+        try {
+            var lrc = lyricsResponseCache.get(cacheKey)?.let {
+                com.siw.plug.logic.utils.LrcUtils.parseLyrics(it, mimeType, options, null)
+            }
+            if (lrc == null) {
+                val response = LrclibClient().lookup(title, artist, durationMs)
+                if (response != null) {
+                    lrc = com.siw.plug.logic.utils.LrcUtils.parseLyrics(response, mimeType, options, null)
+                    if (lrc != null) lyricsResponseCache.put(cacheKey, response)
+                }
+            }
+            return lrc
+        } catch (e: java.io.IOException) {
+            Log.w(TAG, "LRCLIB lookup failed: ${e.message}")
+        } catch (e: org.json.JSONException) {
+            Log.w(TAG, "LRCLIB response could not be parsed: ${e.message}")
+        }
+        return null
     }
 
     override fun onTracksChanged(tracks: Tracks) {

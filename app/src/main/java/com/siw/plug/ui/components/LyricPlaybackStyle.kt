@@ -136,15 +136,14 @@ internal data class LyricSpringSpec(
     val mass: Float = 1f
 )
 
+/** Spring tuning is no longer user-configurable; any previously saved values are ignored. */
+@Suppress("UNUSED_PARAMETER")
 internal fun lyricSpringSpec(prefs: SharedPreferences, prefix: String) = LyricSpringSpec(
-    durationMs = prefs.getInt(
-        "lyric_spring_${prefix}_duration",
-        if (prefix == "background") BACKGROUND_ROW_ANIMATION_MS.toInt()
-        else DEFAULT_LYRIC_SPRING_DURATION_MS
-    ),
-    stiffness = prefs.getInt("lyric_spring_${prefix}_stiffness", 100).toFloat(),
-    damping = prefs.getInt("lyric_spring_${prefix}_damping", 15).toFloat(),
-    mass = prefs.getInt("lyric_spring_${prefix}_mass", 10).coerceAtLeast(1) / 10f
+    durationMs = if (prefix == "background") BACKGROUND_ROW_ANIMATION_MS.toInt()
+    else DEFAULT_LYRIC_SPRING_DURATION_MS,
+    stiffness = 100f,
+    damping = 15f,
+    mass = 1f
 )
 
 internal fun lyricSpringProgress(progress: Float, spec: LyricSpringSpec): Float {

@@ -116,6 +116,7 @@ internal data class DisplayTransition(
     val incomingGridResidualMs: Float? = null,
     val nativeAnalyzerVersion: Int? = null,
     val energyDifferenceDb: Float? = null,
+    val aiDesignLines: List<String> = emptyList(),
 )
 
 internal data class DisplayTrackAnalysis(
@@ -263,6 +264,7 @@ internal class AudioQualityInfoBottomSheet(
                 value("outgoing_grid_residual"), value("incoming_grid_residual"),
                 if (data.containsKey("native_analyzer_version")) data.getInt("native_analyzer_version") else null,
                 value("energy_difference"),
+                data.getStringArrayList("ai_design_lines").orEmpty(),
             ), parseBeatEffect(data))
         } catch (e: CancellationException) {
             throw e
@@ -407,6 +409,10 @@ internal class AudioQualityInfoBottomSheet(
         row(R.string.transition_info_incoming_analyzer, analyzerName)
         text(context.getString(R.string.transition_info_analyzer_note))
         t.styleReasons.forEach { text(reason(it)) }
+        if (t.aiDesignLines.isNotEmpty()) {
+            heading(context.getString(R.string.transition_info_ai_design))
+            t.aiDesignLines.forEach { text(it) }
+        }
         if (t.selectorDifference != null && t.selectorThreshold != null) {
             text(context.getString(R.string.transition_info_threshold,
                 format(t.selectorDifference), format(t.selectorThreshold)))

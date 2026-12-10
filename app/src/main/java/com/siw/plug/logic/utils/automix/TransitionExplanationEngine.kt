@@ -124,6 +124,8 @@ internal data class TransitionAnalysisSnapshot(
     /** Version of the native C++ beat grid analyzer behind both grids, null when it did not supply them. */
     val nativeAnalyzerVersion: Int? = null,
     val energyDifferenceDb: Float? = null,
+    /** AI transition director output: four category lines followed by its reasoning; empty for legacy presets. */
+    val aiDesignLines: List<String> = emptyList(),
 )
 
 internal object TransitionExplanationEngine {

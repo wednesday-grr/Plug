@@ -96,6 +96,8 @@ class NewLyricsView(context: Context, attrs: AttributeSet?) : ScrollingView2(con
     private var globalPaddingHorizontal = 28.5f.dpToPx(context)
     private var paddingVerticalTl = 2f
     private var paddingVerticalDefault = 18f
+    private var textScale = 1f
+    private var lineSpacingScale = 1f
     private var depth = 15f.dpToPx(context)
     private var colorSpanPool = mutableListOf<MyForegroundColorSpan>()
     private var spForRender: Pair<IntArray, List<SbItem>>? = null
@@ -334,14 +336,25 @@ class NewLyricsView(context: Context, attrs: AttributeSet?) : ScrollingView2(con
         lyricAnimTime = if (prefs.getBooleanStrict("lyric_no_animation", false)) 0f else 650f
     }
 
+    fun setInlineStyle(textScale: Float, lineSpacingScale: Float) {
+        if (this.textScale == textScale && this.lineSpacingScale == lineSpacingScale) return
+        this.textScale = textScale
+        this.lineSpacingScale = lineSpacingScale
+        applySize()
+        spForRender = null
+        spForMeasure = null
+        requestLayout()
+        invalidateDeeply()
+    }
+
     private fun applySize() {
         val newTextSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
             prefs.getIntStrict("lyric_text_size", 34).toFloat(),
-            context.resources.displayMetrics)
+            context.resources.displayMetrics) * textScale
         globalPaddingHorizontal = 28.5f.dpToPx(context) * newTextSize / defaultTextSize
         depth = 15f.dpToPx(context) * newTextSize / defaultTextSize
         paddingVerticalTl = 2f * newTextSize / defaultTextSize
-        paddingVerticalDefault = 18f * newTextSize / defaultTextSize
+        paddingVerticalDefault = 18f * newTextSize / defaultTextSize * lineSpacingScale
         defaultTextPaint.textSize = newTextSize
         translationTextPaint.textSize = newTextSize * translationTextSize / defaultTextSize
         translationBackgroundTextPaint.textSize =

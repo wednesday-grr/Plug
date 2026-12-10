@@ -35,6 +35,8 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
+import android.view.animation.PathInterpolator
+import com.siw.plug.logic.fadInAnimation
 import android.view.Gravity
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -76,6 +78,7 @@ import com.siw.plug.logic.utils.LrcUtils.LrcParserOptions
 import com.siw.plug.logic.utils.LrclibClient
 import com.siw.plug.logic.utils.LyricsResponseCache
 import com.siw.plug.logic.utils.SpicyLyricsClient
+import com.siw.plug.logic.utils.loadSpicyLyrics
 import com.siw.plug.BuildConfig
 import com.siw.plug.logic.utils.SemanticLyrics
 import com.siw.plug.logic.utils.SpicyLyricsAttribution
@@ -249,7 +252,7 @@ class LyricsView(context: Context, attrs: AttributeSet?) : FrameLayout(context, 
             init {
                 lifecycle.currentState = Lifecycle.State.CREATED
                 (context as MainActivity).controllerViewModel.addRecreationalPlayerListener(
-                    lifecycle, this) {}
+                    lifecycle, this) { updateAlbumArtBackground() }
             }
 
             override fun getCurrentPosition(): ULong =
@@ -399,6 +402,7 @@ class LyricsView(context: Context, attrs: AttributeSet?) : FrameLayout(context, 
                     errorText = context.getString(R.string.failed_to_parse_lyric)
                 )
                 val key = "$source:media:$mediaId"
+                var attribution: SpicyLyricsAttribution? = null
                 val result: SemanticLyrics? = when (source) {
                     "local" -> LrcUtils.loadAndParseLyricsFile(
                         context, item.getFile(), null, parserOptions
@@ -413,9 +417,11 @@ class LyricsView(context: Context, attrs: AttributeSet?) : FrameLayout(context, 
                     "spicy" -> {
                         val apiKey = prefs.getString("spicy_lyrics_api_key", null)?.trim()
                         if (apiKey.isNullOrBlank()) null else {
-                            val client = SpicyLyricsClient(apiKey)
-                            val json = cache.get(key) ?: client.lookup(null, title, artist, duration)
-                            json?.let(client::parse)?.also { cache.put(key, json) }?.lyrics
+                            val spicy = loadSpicyLyrics(
+                                SpicyLyricsClient(apiKey), cache, mediaId, null, title, artist, duration
+                            )
+                            attribution = spicy?.attribution
+                            spicy?.lyrics
                         }
                     }
                     else -> {
@@ -427,7 +433,7 @@ class LyricsView(context: Context, attrs: AttributeSet?) : FrameLayout(context, 
                 withContext(Dispatchers.Main) {
                     if (activity.getPlayer()?.currentMediaItem?.mediaId != mediaId) return@withContext
                     if (result != null)
-                        updateLyrics(result, null)
+                        updateLyrics(result, attribution)
                     else
                         Toast.makeText(context, R.string.no_lyric_found, Toast.LENGTH_SHORT).show()
                 }
@@ -702,6 +708,7 @@ class LyricsView(context: Context, attrs: AttributeSet?) : FrameLayout(context, 
         prefs.registerOnSharedPreferenceChangeListener(this)
         adapter?.updateLyricStatus()
         if (incomingId != null) loadIncomingArtwork(incomingArtworkUri, force = true)
+        else updateAlbumArtBackground()
         updateFullPlayerVisibility()
     }
 
@@ -753,6 +760,72 @@ class LyricsView(context: Context, attrs: AttributeSet?) : FrameLayout(context, 
         }
         if (key == "lyric_custom_brightness_enabled" || key == "lyric_custom_brightness")
             applySurfaceColor()
+    }
+
+    private fun morphTransform(source: View): FloatArray {
+        val own = IntArray(2)
+        val src = IntArray(2)
+        getLocationOnScreen(own)
+        source.getLocationOnScreen(src)
+        return floatArrayOf(
+            (src[0] - own[0]).toFloat() + translationX,
+            (src[1] - own[1]).toFloat() + translationY,
+            source.width.toFloat() / width.coerceAtLeast(1),
+            source.height.toFloat() / height.coerceAtLeast(1),
+        )
+    }
+
+    /** Expands this view from the bounds of [source]; transforms are reset when done. */
+    fun morphIn(source: View, durationMs: Long = 380L) {
+        animate().cancel()
+        visibility = INVISIBLE
+        post {
+            if (width == 0 || height == 0) {
+                fadInAnimation(durationMs)
+                return@post
+            }
+            val (dx, dy, sx, sy) = morphTransform(source).toList()
+            pivotX = 0f
+            pivotY = 0f
+            translationX = dx
+            translationY = dy
+            scaleX = sx
+            scaleY = sy
+            alpha = 0f
+            visibility = VISIBLE
+            source.animate().alpha(0f).setDuration(durationMs / 2).start()
+            animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).alpha(1f)
+                .setDuration(durationMs)
+                .setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f))
+                .withEndAction { resetMorph() }
+                .start()
+        }
+    }
+
+    /** Shrinks this view into the bounds of [source] and hides it. */
+    fun morphOut(source: View, durationMs: Long = 320L) {
+        animate().cancel()
+        val (dx, dy, sx, sy) = morphTransform(source).toList()
+        pivotX = 0f
+        pivotY = 0f
+        source.animate().alpha(1f).setStartDelay(durationMs / 2).setDuration(durationMs / 2).start()
+        animate().translationX(dx).translationY(dy).scaleX(sx).scaleY(sy).alpha(0f)
+            .setDuration(durationMs)
+            .setInterpolator(PathInterpolator(0.4f, 0f, 0.2f, 1f))
+            .withEndAction {
+                visibility = GONE
+                resetMorph()
+                source.alpha = 1f
+            }
+            .start()
+    }
+
+    private fun resetMorph() {
+        translationX = 0f
+        translationY = 0f
+        scaleX = 1f
+        scaleY = 1f
+        alpha = 1f
     }
 
     fun updateLyricPositionFromPlaybackPos() {

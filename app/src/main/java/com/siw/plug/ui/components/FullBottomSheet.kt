@@ -136,6 +136,8 @@ import com.siw.plug.logic.utils.AudioFormatDetector.SpatialFormat
 import com.siw.plug.logic.utils.CalculationUtils
 import com.siw.plug.logic.utils.ColorUtils
 import com.siw.plug.logic.utils.Flags
+import com.siw.plug.logic.utils.SemanticLyrics
+import com.siw.plug.logic.utils.SpicyLyricsAttribution
 import com.siw.plug.ui.MainActivity
 import com.siw.plug.ui.fragments.ArtistSubFragment
 import com.siw.plug.ui.fragments.DetailDialogFragment
@@ -314,12 +316,10 @@ class FullBottomSheet
     private val bottomSheetFullSeekBar: SeekBar
     private val bottomSheetFullSlider: Slider
     private val bottomSheetFullCoverFrame: MaterialCardView
-    // Portrait-only backdrop views; null in layouts that do not define them (e.g. landscape).
-    private val reflectionTop: ImageView?
-    private val reflectionBottom: ImageView?
-    private val reflectionScrimTop: View?
-    private val reflectionScrimBottom: View?
-    private var reflectionDisposable: Disposable? = null
+    private var inlineLyricsBox: View? = null
+    private var inlineLyricView: NewLyricsView? = null
+    private var inlineLyricsAllowed = false
+    private var lyricsOpenedFromBox = false    // Portrait-only backdrop views; null in layouts that do not define them (e.g. landscape).
     private val timestampsShareRowWithDetails: Boolean
     val bottomSheetFullLyricView: LyricsView by lazy { (parent as ViewGroup).findViewById(R.id.lyric_frame)!! }
     private val progressDrawable: SquigglyProgress
@@ -349,18 +349,9 @@ class FullBottomSheet
         bottomSheetLyricButton = findViewById(R.id.lyrics)
         bottomSheetFullQualityDetails = findViewById(R.id.quality_details)
         bottomSheetTransitionInfoButton = findViewById(R.id.transition_info)
-        reflectionTop = findViewById(R.id.reflection_top)
-        reflectionBottom = findViewById(R.id.reflection_bottom)
-        reflectionScrimTop = findViewById(R.id.reflection_scrim_top)
-        reflectionScrimBottom = findViewById(R.id.reflection_scrim_bottom)
+        setupInlineLyrics()
         timestampsShareRowWithDetails =
             bottomSheetFullQualityDetails.parent === bottomSheetFullPosition.parent
-        if (reflectionTop != null && reflectionBottom != null) {
-            // Let the backdrop draw under the system bars; insets are applied as padding.
-            clipToPadding = false
-            ReflectionBackdrop.installBlur(reflectionTop)
-            ReflectionBackdrop.installBlur(reflectionBottom)
-        }
         bottomSheetTransitionInfoButton?.setOnClickListener {
             showTransitionInfo()
         }
@@ -369,6 +360,19 @@ class FullBottomSheet
         }
         refreshSettings(null)
         prefs.registerOnSharedPreferenceChangeListener(this)
+        addView(
+            androidx.compose.ui.platform.ComposeView(context).apply {
+                // Above the cover card's elevation so the artwork never draws over the overlay.
+                elevation = 48f * resources.displayMetrics.density
+                setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
+                setContent {
+                    com.siw.plug.ui.PlugTheme(pureDark = false) {
+                        TransitionOverlay(context.applicationContext)
+                    }
+                }
+            },
+            overlayLayoutParams(),
+        )
         activity.controllerViewModel.customCommandListeners.addCallback(activity.lifecycle) { _, command, args ->
             when (command.customAction) {
                 PlugPlaybackService.SERVICE_TIMER_CHANGED -> updateTimer()
@@ -377,6 +381,7 @@ class FullBottomSheet
                     val (parsedLyrics, attribution) =
                         instance?.getLyricsAndAttribution() ?: (null to null)
                     bottomSheetFullLyricView.updateLyrics(parsedLyrics, attribution)
+                    updateInlineLyrics(parsedLyrics, attribution)
                 }
 
                 PlugPlaybackService.CLIENT_AUTOMIX_LYRICS -> {
@@ -624,6 +629,7 @@ class FullBottomSheet
         }
 
         bottomSheetLyricButton.setOnClickListener {
+            lyricsOpenedFromBox = false
             ViewCompat.performHapticFeedback(it, HapticFeedbackConstantsCompat.CONTEXT_CLICK)
             bottomSheetFullLyricView.fadInAnimation(LYRIC_FADE_TRANSITION_SEC)
         }
@@ -960,50 +966,25 @@ class FullBottomSheet
         }
     }
 
+    private fun isLandscapeSplit() = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
+        resources.configuration.screenWidthDp >= 600
+
+    /** Portrait covers the whole sheet; landscape is pinned to the artwork pane only. */
+    private fun overlayLayoutParams(): LayoutParams =
+        if (!isLandscapeSplit()) LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        else LayoutParams(0, 0).apply {
+            val frameId = bottomSheetFullCoverFrame.id
+            startToStart = frameId
+            endToEnd = frameId
+            topToTop = frameId
+            bottomToBottom = frameId
+        }
+
     override fun setBackgroundColor(color: Int) {
         super.setBackgroundColor(color)
-        // The scrims fade the reflections into the sheet colour, which is also animated through here.
-        reflectionScrimTop?.background?.mutate()?.setTint(color)
-        reflectionScrimBottom?.background?.mutate()?.setTint(color)
-    }
-
-    private fun updateReflections(artworkUri: Any?) {
-        val top = reflectionTop ?: return
-        val bottom = reflectionBottom ?: return
-        reflectionDisposable?.dispose()
-        reflectionDisposable = null
-        if (artworkUri == null) {
-            clearReflections()
-            return
-        }
-        reflectionDisposable = context.imageLoader.enqueue(
-            ImageRequest.Builder(context).apply {
-                data(artworkUri)
-                size(ReflectionBackdrop.SOURCE_SIZE_PX, ReflectionBackdrop.SOURCE_SIZE_PX)
-                scale(Scale.FILL)
-                allowConversionToBitmap(true)
-                allowHardware(false)
-                target(onSuccess = { image ->
-                    val prepared = ReflectionBackdrop.prepare(image.asDrawable(context.resources))
-                    top.setImageDrawable(prepared)
-                    bottom.setImageDrawable(prepared)
-                }, onError = {
-                    clearReflections()
-                })
-            }.build()
-        )
-    }
-
-    private fun clearReflections() {
-        reflectionDisposable?.dispose()
-        reflectionDisposable = null
-        reflectionTop?.setImageDrawable(null)
-        reflectionBottom?.setImageDrawable(null)
     }
 
     override fun onDetachedFromWindow() {
-        reflectionDisposable?.dispose()
-        reflectionDisposable = null
         onStop()
         handler?.removeCallbacks(formatUpdateRunnable)
         super.onDetachedFromWindow()
@@ -1667,6 +1648,10 @@ class FullBottomSheet
                 colorPrimary,
                 lyricsHighlightTlColor,
             )
+            inlineLyricView?.apply {
+                updateTextColor(lyricsTextColor, colorPrimary, lyricsHighlightTlColor)
+                setCustomActiveColor(colorPrimary)
+            }
 
             bottomSheetTimerButton.iconTint =
                 ColorStateList.valueOf(colorOnSurface)
@@ -1734,7 +1719,6 @@ class FullBottomSheet
                 scale(Scale.FILL)
                 error(R.drawable.ic_default_cover)
             }
-            updateReflections(mediaItem?.mediaMetadata?.artworkUri)
             if (DynamicColors.isDynamicColorAvailable() &&
                 prefs.getBooleanStrict("content_based_color", true)
             ) {
@@ -1751,7 +1735,6 @@ class FullBottomSheet
             updateDuration()
         } else {
             bottomSheetFullCover.dispose()
-            clearReflections()
         }
     }
 
@@ -1784,6 +1767,57 @@ class FullBottomSheet
             }
             bottomSheetFullLyricView.updateLyricPositionFromPlaybackPos()
         }
+    }
+
+    private fun setupInlineLyrics() {
+        val box = findViewById<View>(R.id.inline_lyrics_box) ?: return
+        val view = box.findViewById<NewLyricsView>(R.id.inline_lyric_view) ?: return
+        inlineLyricsAllowed = resources.configuration.smallestScreenWidthDp >= 600 &&
+                resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        inlineLyricsBox = box
+        inlineLyricView = view
+        view.instance = object : NewLyricsView.Callbacks {
+            override fun getCurrentPosition(): ULong =
+                instance?.currentPosition?.coerceAtLeast(0L)?.toULong() ?: 0uL
+
+            override fun isPlaying() = instance?.isPlaying == true
+
+            override fun speed() = instance?.playbackParameters?.speed ?: 1f
+
+            override fun destroy() {}
+        }
+        view.isVerticalScrollBarEnabled = false
+        view.setInlineStyle(1.3f, 1.25f)
+        box.findViewById<View>(R.id.inline_lyrics_tap).setOnClickListener {
+            ViewCompat.performHapticFeedback(it, HapticFeedbackConstantsCompat.CONTEXT_CLICK)
+            lyricsOpenedFromBox = true
+            bottomSheetFullLyricView.morphIn(box)
+        }
+    }
+
+    /** Closes the full lyrics view, shrinking back into the inline box if it was opened from it. */
+    fun closeLyrics() {
+        val box = inlineLyricsBox
+        val lyricView = bottomSheetFullLyricView
+        if (lyricsOpenedFromBox && box != null && box.isVisible && box.width > 0 &&
+            lyricView.isVisible
+        ) {
+            lyricView.morphOut(box)
+        } else {
+            lyricView.fadOutAnimation(LYRIC_FADE_TRANSITION_SEC)
+        }
+        lyricsOpenedFromBox = false
+    }
+
+    private fun updateInlineLyrics(
+        lyrics: SemanticLyrics?,
+        attribution: SpicyLyricsAttribution?
+    ) {
+        val view = inlineLyricView ?: return
+        val synced = inlineLyricsAllowed && lyrics is SemanticLyrics.SyncedLyrics
+        view.updateLyrics(if (synced) lyrics else null)
+        view.updateAttribution(attribution)
+        inlineLyricsBox?.isVisible = synced
     }
 
     override fun onCheckedChanged(button: MaterialButton?, isChecked: Boolean) {
@@ -1914,6 +1948,7 @@ class FullBottomSheet
                 bottomSheetFullPosition.text = position
             }
             bottomSheetFullLyricView.updateLyricPositionFromPlaybackPos()
+            inlineLyricView?.updateLyricPositionFromPlaybackPos()
             if (instance?.isPlaying == true && runnableRunning) {
                 handler.postDelayed(this, SLIDER_UPDATE_INTERVAL)
             } else {

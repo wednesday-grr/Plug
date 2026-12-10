@@ -46,6 +46,7 @@ data class AutomixSettings(
     val minBeatGridConfidence: Float = BeatGridConfidenceSetting.DEFAULT,
     val stemVocalEffect: String = StemRouting.SAME,
     val stemInstrumentalEffect: String = StemRouting.SAME,
+    val adaptiveCurves: Boolean = true,
 )
 
 class AutomixSettingsStore(private val preferences: SharedPreferences) {
@@ -71,6 +72,7 @@ class AutomixSettingsStore(private val preferences: SharedPreferences) {
         const val STEM_INSTRUMENTAL_EFFECT = "automix_stem_instrumental_effect"
         private const val BASS_BOOST_GAIN = "automix_bass_boost_gain_db"
         private const val BASS_BOOST_FREQUENCY = "automix_bass_boost_frequency_hz"
+        const val ADAPTIVE_CURVES = "automix_adaptive_curves"
         const val DEFAULT_LOOP_TRANSITION_BEATS = 4
         private val TRANSITION_STYLES = setOf(
             "auto", "smooth", "vinyl_brake", "bass_swap", "filter_sweep", "echo_out",
@@ -90,7 +92,8 @@ class AutomixSettingsStore(private val preferences: SharedPreferences) {
                         key == LOUDNESS_MATCHING || key == AGC || key == BASS_BOOST ||
                         key == BASS_BOOST_GAIN || key == BASS_BOOST_FREQUENCY || key == ENERGY_MATCHING ||
                         key == STEM_TRANSITIONS || key == BeatGridConfidenceSetting.KEY ||
-                        key == STEM_VOCAL_EFFECT || key == STEM_INSTRUMENTAL_EFFECT
+                        key == STEM_VOCAL_EFFECT || key == STEM_INSTRUMENTAL_EFFECT ||
+                        key == ADAPTIVE_CURVES
         ) {            mutableSettings.value = readSettings()
         }
     }
@@ -154,6 +157,7 @@ class AutomixSettingsStore(private val preferences: SharedPreferences) {
                         ),
                         energyMatchingEnabled = preferences.getBooleanStrict(ENERGY_MATCHING, false),
                         stemTransitionsEnabled = preferences.getBooleanStrict(STEM_TRANSITIONS, false),
+                        adaptiveCurves = preferences.getBooleanStrict(ADAPTIVE_CURVES, true),
                         stemVocalEffect = stemRoute(STEM_VOCAL_EFFECT),
                         stemInstrumentalEffect = stemRoute(STEM_INSTRUMENTAL_EFFECT),
                         minBeatGridConfidence = BeatGridConfidenceSetting.fromPercent(

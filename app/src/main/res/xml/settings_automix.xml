@@ -32,6 +32,16 @@
             app:icon="@drawable/ic_automix"
             app:iconSpaceReserved="true" />
 
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:dependency="automix_enabled"
+            android:key="automix_adaptive_curves"
+            android:layout="@layout/preference_switch"
+            android:summary="@string/settings_automix_adaptive_curves_summary"
+            android:title="@string/settings_automix_adaptive_curves"
+            android:widgetLayout="@layout/preference_switch_widget"
+            app:iconSpaceReserved="true" />
+
         <ListPreference
             android:defaultValue="existing"
             android:entries="@array/automix_analyzer_entries"
@@ -85,36 +95,16 @@
         android:layout="@layout/preference_category_md"
         android:title="@string/settings_automix_cat_transitions">
 
-        <ListPreference
-            android:defaultValue="auto"
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
             android:dependency="automix_enabled"
-            android:entries="@array/automix_transition_styles"
-            android:entryValues="@array/automix_transition_style_values"
-            android:key="automix_transition_style"
-            android:layout="@layout/preference_basic"
-            android:summary="%s"
-            android:title="@string/settings_automix_transition_style"
+            android:key="automix_stem_transitions"
+            android:layout="@layout/preference_switch"
+            android:summary="@string/settings_stem_transitions_summary"
+            android:title="@string/settings_stem_transitions"
+            android:widgetLayout="@layout/preference_switch_widget"
             app:iconSpaceReserved="true" />
 
-        <ListPreference
-            android:defaultValue="same"
-            android:entries="@array/automix_stem_effect_entries"
-            android:entryValues="@array/automix_stem_effect_values"
-            android:key="automix_stem_vocal_effect"
-            android:layout="@layout/preference_basic"
-            android:summary="%s"
-            android:title="@string/settings_automix_stem_vocal_effect"
-            app:iconSpaceReserved="true" />
-
-        <ListPreference
-            android:defaultValue="same"
-            android:entries="@array/automix_stem_effect_entries"
-            android:entryValues="@array/automix_stem_effect_values"
-            android:key="automix_stem_instrumental_effect"
-            android:layout="@layout/preference_basic"
-            android:summary="%s"
-            android:title="@string/settings_automix_stem_instrumental_effect"
-            app:iconSpaceReserved="true" />
         <SwitchPreferenceCompat
             android:defaultValue="true"
             android:dependency="automix_enabled"
@@ -136,30 +126,6 @@
             app:iconSpaceReserved="true"
             app:min="10"
             app:seekBarIncrement="5"
-            app:showSeekBarValue="true"
-            app:updatesContinuously="true" />
-
-        <ListPreference
-            android:defaultValue="4"
-            android:dependency="automix_enabled"
-            android:entries="@array/automix_loop_beat_entries"
-            android:entryValues="@array/automix_loop_beat_values"
-            android:key="automix_loop_transition_beats"
-            android:layout="@layout/preference_basic"
-            android:summary="%s"
-            android:title="@string/settings_automix_loop_transition_beats"
-            app:iconSpaceReserved="true" />
-
-        <SeekBarPreference
-            android:defaultValue="50"
-            android:dependency="automix_enabled"
-            android:key="automix_fade_curve_intensity"
-            android:layout="@layout/preference_seekbar"
-            android:max="100"
-            android:summary="@string/settings_automix_fade_curve_intensity_summary"
-            android:title="@string/settings_automix_fade_curve_intensity"
-            app:iconSpaceReserved="true"
-            app:min="0"
             app:showSeekBarValue="true"
             app:updatesContinuously="true" />
 
@@ -232,29 +198,6 @@
             android:title="@string/settings_automix_bass_boost_frequency"
             app:iconSpaceReserved="true"
             app:min="40"
-            app:showSeekBarValue="true"
-            app:updatesContinuously="true" />
-
-        <MultiSelectListPreference
-            android:dependency="automix_enabled"
-            android:entries="@array/automix_additional_effects"
-            android:entryValues="@array/automix_additional_effect_values"
-            android:key="automix_additional_effects"
-            android:layout="@layout/preference_basic"
-            android:summary="@string/settings_automix_additional_effects_summary"
-            android:title="@string/settings_automix_additional_effects"
-            app:iconSpaceReserved="true" />
-
-        <SeekBarPreference
-            android:defaultValue="100"
-            android:dependency="automix_enabled"
-            android:key="automix_effect_intensity"
-            android:layout="@layout/preference_seekbar"
-            android:max="100"
-            android:summary="@string/settings_automix_effect_intensity_summary"
-            android:title="@string/settings_automix_effect_intensity"
-            app:iconSpaceReserved="true"
-            app:min="0"
             app:showSeekBarValue="true"
             app:updatesContinuously="true" />
 

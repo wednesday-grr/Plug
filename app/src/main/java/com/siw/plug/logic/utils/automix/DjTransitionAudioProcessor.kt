@@ -94,6 +94,12 @@ class DjTransitionAudioProcessor(
     private var appliedEchoStateVersion = -1L
     private var appliedVocalStateVersion = -1L
     private var appliedType: Type? = null
+    private var appliedFilterQ = DEFAULT_FILTER_Q
+
+    /** Filter resonance (Q); the Butterworth default is flat, higher values add a musical peak at the cutoff. */
+    @Volatile
+    var filterQ: Double = DEFAULT_FILTER_Q
+        set(value) { field = value.coerceIn(0.5, MAX_FILTER_Q) }
     private var appliedCutoffHz: Float? = null
     private var appliedBassGain: Float? = null
     private var appliedVocalAttenuation: Float? = null
@@ -241,6 +247,7 @@ class DjTransitionAudioProcessor(
     }
 
     fun bypass() {
+        filterQ = DEFAULT_FILTER_Q
         val previous = request
         if (previous.type == null && previous.intensity == 0f && previous.bassGain == 1f &&
             !previous.echoEnabled && previous.vocalAttenuation == 0f &&
@@ -319,12 +326,13 @@ class DjTransitionAudioProcessor(
                 clearReverbState()
             }
             if (current.stateVersion != appliedStateVersion) clearState()
-            if (current.type != appliedType || current.cutoffHz != appliedCutoffHz) {
+            if (current.type != appliedType || current.cutoffHz != appliedCutoffHz || filterQ != appliedFilterQ) {
                 coefficients = if (current.type != null && current.intensity > 0f) {
                     design(current.type, current.cutoffHz, inputAudioFormat.sampleRate)
                 } else null
                 appliedType = current.type
                 appliedCutoffHz = current.cutoffHz
+                appliedFilterQ = filterQ
             }
             if (current.bassGain != appliedBassGain) {
                 bassCoefficients = if (current.bassGain < 1f) {
@@ -608,7 +616,7 @@ class DjTransitionAudioProcessor(
         val cutoff = cutoffHz.toDouble().coerceIn(1.0, sampleRate / 2.0 * 0.99)
         val omega = 2.0 * PI * cutoff / sampleRate
         val cosine = cos(omega)
-        val alpha = sin(omega) / (2.0 / sqrt(2.0))
+        val alpha = sin(omega) / (2.0 * filterQ)
         val a0 = 1.0 + alpha
         val (b0, b1, b2) = when (type) {
             Type.LOW_PASS -> Triple((1.0 - cosine) / 2.0, 1.0 - cosine, (1.0 - cosine) / 2.0)
@@ -662,6 +670,8 @@ class DjTransitionAudioProcessor(
 
     private companion object {
         const val FILTER_HIGH_PASS_MASK = 1
+        const val DEFAULT_FILTER_Q = 0.7071
+        const val MAX_FILTER_Q = 4.0
         const val FILTER_LOW_PASS_MASK = 1 shl 1
         const val BASS_MASK = 1 shl 2
         const val VOCAL_MASK = 1 shl 3

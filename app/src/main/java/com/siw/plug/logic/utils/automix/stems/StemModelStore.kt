@@ -61,12 +61,19 @@ class StemModelStore(
 
     fun delete() { spec.files.forEach { file(it.name).delete(); File(dir, it.name + ".part").delete() } }
 
+    /** Removes model files that no longer belong to [spec] (e.g. the old 316 MB FP32 export or Spleeter models). */
+    fun purgeOrphans() {
+        val keep = spec.files.flatMap { listOf(it.name, it.name + ".part") }.toSet()
+        dir.listFiles()?.forEach { if (it.isFile && it.name !in keep) it.delete() }
+    }
+
     /**
      * Downloads missing or corrupt files. Blocking; call from a background dispatcher. Throws
      * [StemModelIntegrityException] if a downloaded file does not match its pinned hash (the file is discarded).
      */
     fun download(isCancelled: () -> Boolean = { false }, onProgress: (done: Long, total: Long) -> Unit = { _, _ -> }) {
         dir.mkdirs()
+        purgeOrphans()
         var done = 0L
         val total = spec.totalBytes
         for (model in spec.files) {
