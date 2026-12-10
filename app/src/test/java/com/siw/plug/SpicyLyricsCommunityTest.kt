@@ -3,6 +3,8 @@ package com.siw.plug
 import android.app.Application
 import com.siw.plug.logic.utils.LyricsProvider
 import com.siw.plug.logic.utils.LyricsWaterfall
+import com.siw.plug.logic.utils.LrcUtils
+import com.siw.plug.logic.utils.PlugCommunityClient
 import com.siw.plug.logic.utils.SemanticLyrics
 import com.siw.plug.logic.utils.SpicyLyricsClient
 import com.siw.plug.logic.utils.SpicyLyricsResolver
@@ -119,23 +121,74 @@ class SpicyLyricsCommunityTest {
     }
 
     @Test
-    fun waterfallOrderIsCommunityCommercialLrclib() {
+    fun waterfallOrderIsPlugCommunityCommercialLrclib() {
         assertEquals(
-            listOf(LyricsProvider.SPICY_COMMUNITY, LyricsProvider.SPICY_COMMERCIAL, LyricsProvider.LRCLIB),
+            listOf(
+                LyricsProvider.PLUG_COMMUNITY, LyricsProvider.SPICY_COMMUNITY,
+                LyricsProvider.SPICY_COMMERCIAL, LyricsProvider.LRCLIB
+            ),
             LyricsWaterfall.ORDER
         )
         val calls = mutableListOf<String>()
-        val third = LyricsWaterfall.resolve(
-            { calls += "community"; null }, { calls += "commercial"; null }, { calls += "lrclib"; "x" }
+        val last = LyricsWaterfall.resolve(
+            { calls += "plug"; null }, { calls += "community"; null },
+            { calls += "commercial"; null }, { calls += "lrclib"; "x" }
         )
-        assertEquals(listOf("community", "commercial", "lrclib"), calls)
-        assertEquals(LyricsProvider.LRCLIB to "x", third)
+        assertEquals(listOf("plug", "community", "commercial", "lrclib"), calls)
+        assertEquals(LyricsProvider.LRCLIB to "x", last)
 
         calls.clear()
         val first = LyricsWaterfall.resolve(
-            { calls += "community"; "a" }, { calls += "commercial"; "b" }, { calls += "lrclib"; "c" }
+            { calls += "plug"; "p" }, { calls += "community"; "a" },
+            { calls += "commercial"; "b" }, { calls += "lrclib"; "c" }
         )
-        assertEquals(listOf("community"), calls)
-        assertEquals(LyricsProvider.SPICY_COMMUNITY to "a", first)
+        assertEquals(listOf("plug"), calls)
+        assertEquals(LyricsProvider.PLUG_COMMUNITY to "p", first)
+    }
+
+    @Test
+    fun plugCommunityEndpointIsTailscaleFunnel() {
+        assertEquals("https://siw-hp-notebook.tail65dc05.ts.net/api/lyrics", PlugCommunityClient.BASE_URL)
+    }
+
+    @Test
+    fun plugCommunityTimeoutFallsThrough() {
+        java.net.ServerSocket(0).use { server ->
+            val plug = PlugCommunityClient("http://127.0.0.1:${server.localPort}", 300)
+            val options = LrcUtils.LrcParserOptions(trim = true, multiLine = true, errorText = null)
+            val start = System.currentTimeMillis()
+            val calls = mutableListOf<String>()
+            val result = LyricsWaterfall.resolve(
+                { calls += "plug"; plug.fetch("Artist", "Title", null, null, options) },
+                { calls += "community"; null }, { calls += "commercial"; null },
+                { calls += "lrclib"; "lrc" }
+            )
+            assertTrue(System.currentTimeMillis() - start < 3_000)
+            assertEquals(listOf("plug", "community", "commercial", "lrclib"), calls)
+            assertEquals(LyricsProvider.LRCLIB to "lrc", result)
+        }
+    }
+
+    @Test
+    fun plugCommunityParsesLrcPayload() {
+        val body = """{"source":"plug_community_server","format":"lrc","lyrics":"[00:01.00]Hello\n[00:03.00]World"}"""
+        java.net.ServerSocket(0).use { server ->
+            val thread = Thread {
+                server.accept().use { s ->
+                    s.getInputStream().read(ByteArray(4096))
+                    val bytes = body.toByteArray()
+                    s.getOutputStream().write(
+                        ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\n\r\n").toByteArray() + bytes
+                    )
+                }
+            }.also { it.start() }
+            val options = LrcUtils.LrcParserOptions(trim = true, multiLine = true, errorText = null)
+            val result = PlugCommunityClient("http://127.0.0.1:${server.localPort}", 3_500)
+                .fetch("A", "T", "ISRC1", null, options)
+            thread.join()
+            assertNotNull(result)
+            assertEquals("plug_community_server", result!!.attribution.source)
+            assertTrue(result.lyrics is SemanticLyrics.SyncedLyrics)
+        }
     }
 }

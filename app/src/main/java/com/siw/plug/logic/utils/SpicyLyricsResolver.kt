@@ -11,22 +11,27 @@ package com.siw.plug.logic.utils
 
 import java.io.IOException
 
-enum class LyricsProvider { SPICY_COMMUNITY, SPICY_COMMERCIAL, LRCLIB }
+enum class LyricsProvider { PLUG_COMMUNITY, SPICY_COMMUNITY, SPICY_COMMERCIAL, LRCLIB }
 
 val SpicyLyricsResult.isCommunity: Boolean
     get() = attribution.source.equals("spicy_lyrics", true) ||
         attribution.source.equals("spicylyrics", true) ||
         attribution.uploaderName != null || attribution.makerName != null
 
-/** Provider order is fixed: Spicy Community, then Spicy Commercial, then LRCLIB. */
+/** Provider order is fixed: Plug Community, Spicy Community, Spicy Commercial, then LRCLIB. */
 object LyricsWaterfall {
-    val ORDER = listOf(LyricsProvider.SPICY_COMMUNITY, LyricsProvider.SPICY_COMMERCIAL, LyricsProvider.LRCLIB)
+    val ORDER = listOf(
+        LyricsProvider.PLUG_COMMUNITY, LyricsProvider.SPICY_COMMUNITY,
+        LyricsProvider.SPICY_COMMERCIAL, LyricsProvider.LRCLIB
+    )
 
     fun <T : Any> resolve(
+        plug: () -> T?,
         community: () -> T?,
         commercial: () -> T?,
         lrclib: () -> T?
     ): Pair<LyricsProvider, T>? {
+        plug()?.let { return LyricsProvider.PLUG_COMMUNITY to it }
         community()?.let { return LyricsProvider.SPICY_COMMUNITY to it }
         commercial()?.let { return LyricsProvider.SPICY_COMMERCIAL to it }
         lrclib()?.let { return LyricsProvider.LRCLIB to it }
@@ -73,7 +78,7 @@ class SpicyLyricsResolver(
 private const val COMMERCIAL_RECHECK_MS = 24L * 60 * 60 * 1000
 
 /**
- * Cache-aware Spicy lookup. The `v3` key ignores entries written before community lookups existed, and a cached
+ * Cache-aware Spicy lookup. The `v4` key ignores entries written by older versions, and a cached
  * commercial sync is only trusted for a day so a community sync added later is picked up.
  */
 internal fun loadSpicyLyrics(
@@ -85,7 +90,7 @@ internal fun loadSpicyLyrics(
     artist: String?,
     durationMs: Long?
 ): SpicyLyricsResult? {
-    val key = "spicy:v3:media:$mediaId"
+    val key = "spicy:v4:media:$mediaId"
     cache.get(key)?.let { json ->
         val cached = client.parse(json)
         if (cached == null) cache.remove(key)

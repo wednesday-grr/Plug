@@ -141,6 +141,7 @@ import com.siw.plug.logic.utils.SemanticLyrics
 import com.siw.plug.logic.utils.SpicyLyricsAttribution
 import com.siw.plug.logic.utils.SpicyLyricsClient
 import com.siw.plug.logic.utils.LyricsWaterfall
+import com.siw.plug.logic.utils.PlugCommunityClient
 import com.siw.plug.logic.utils.isCommunity
 import com.siw.plug.logic.utils.loadSpicyLyrics
 import com.siw.plug.logic.utils.SpicyLyricsResult
@@ -2209,6 +2210,14 @@ class PlugPlaybackService : MediaLibraryService(), MediaSessionService.Listener,
                 }
             }
             val resolved = LyricsWaterfall.resolve(
+                plug = {
+                    if (!trackTitle.isNullOrBlank() && !trackArtist.isNullOrBlank())
+                        PlugCommunityClient().fetch(
+                            trackArtist, trackTitle, trackMetadata?.let(::extractIsrc),
+                            format?.sampleMimeType, options
+                        )
+                    else null
+                },
                 community = { spicy?.takeIf { it.isCommunity } },
                 commercial = { spicy?.takeIf { !it.isCommunity } },
                 lrclib = {

@@ -17,6 +17,7 @@ internal val LYRICS_ATTRIBUTION_COLOR = 0xCCFFFFFF.toInt()
 internal fun buildLyricsAttribution(context: Context, attribution: SpicyLyricsAttribution): SpannableStringBuilder {
     val provider = when (attribution.source.lowercase()) {
         "spicy_lyrics", "spicylyrics" -> "Spicy Lyrics"
+        "plug_community_server" -> "Plug Community"
         "apple_music" -> "Apple Music"
         "spotify" -> "Spotify"
         else -> attribution.source.replace('_', ' ').replaceFirstChar { it.uppercase() }
