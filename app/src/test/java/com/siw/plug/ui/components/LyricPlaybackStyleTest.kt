@@ -554,6 +554,24 @@ class LyricPlaybackStyleTest {
     }
 
     @Test
+    fun backgroundActivatesIndependentlyBeforeAndAfterItsMainLine() {
+        val early = line("early backing", 1000uL, 1800uL, SpeakerEntity.VoiceBackground)
+            .copy(backgroundGroupId = 0, backgroundGroupStart = 2000uL)
+        val main = line("main", 2000uL, 3000uL, null)
+        val trailing = line("trailing backing", 2500uL, 4500uL, SpeakerEntity.VoiceBackground)
+            .copy(backgroundGroupId = 0, backgroundGroupStart = 2000uL)
+        val lines = listOf(early, main, trailing)
+        assertFalse(lyricBackgroundVisible(early, lines, 999uL))
+        assertTrue(lyricBackgroundVisible(early, lines, 1000uL))
+        assertTrue(lyricBackgroundVisible(early, lines, 1800uL))
+        assertTrue(lyricBackgroundVisible(trailing, lines, 4000uL))
+        assertFalse(lyricBackgroundVisible(trailing, lines, 4501uL))
+        // scroll focus follows the early BG until its main line starts
+        assertEquals(0, primaryLyricScrollIndex(lines, 1200uL))
+        assertEquals(1, primaryLyricScrollIndex(lines, 2200uL))
+    }
+
+    @Test
     fun legacyAutoScrollDoesNotFocusBackingOrAdvanceDuringGap() {
         val context = RuntimeEnvironment.getApplication()
         context.setTheme(MaterialR.style.Theme_MaterialComponents)

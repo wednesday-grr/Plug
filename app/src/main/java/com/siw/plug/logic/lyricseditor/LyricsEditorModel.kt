@@ -537,6 +537,16 @@ object TapSync {
             if (i == index) l.copy(begin = begin?.coerceAtLeast(0), end = end?.coerceAtLeast(0)) else l
         }
 
+    private fun EditorLine.untimed() =
+        copy(begin = null, end = null, words = words.map { it.copy(begin = null, end = null) })
+
+    /** Resets the line and all its words to untimed; text, words, performer, section and BG flag are kept. */
+    fun clearLineTiming(lines: List<EditorLine>, index: Int): List<EditorLine> =
+        lines.mapIndexed { i, l -> if (i == index) l.untimed() else l }
+
+    /** Resets every line and word to untimed, keeping all text and structure. */
+    fun clearAllTimings(lines: List<EditorLine>): List<EditorLine> = lines.map { it.untimed() }
+
     fun nudgeWordEnd(lines: List<EditorLine>, flatIndex: Int, deltaMs: Long): List<EditorLine> {
         val flat = flatWords(lines)
         val pos = flat.getOrNull(flatIndex) ?: return lines

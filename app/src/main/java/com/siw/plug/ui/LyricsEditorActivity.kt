@@ -536,6 +536,19 @@ class LyricsEditorActivity : BaseComposeActivity() {
                     FilterChip(speed == s, { speed = s; c.setPlaybackSpeed(s) }, { Text("${s}x") })
                 }
             }
+            Row(
+                Modifier.padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    enabled = lines.isNotEmpty(), onClick = ::clearSelectedLine,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                ) { Text("Clear Line", fontSize = 12.sp) }
+                Text(
+                    "Line ${cursorLine.coerceAtLeast(0) + 1}".let { if (syncSel != null) "Line ${syncSel!!.first + 1}" else it },
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth(), state = listState,
                 contentPadding = PaddingValues(horizontal = 12.dp)
@@ -781,6 +794,31 @@ class LyricsEditorActivity : BaseComposeActivity() {
         cursor = after.cursor
     }
 
+    /** Clear Line: resets the selected (else current) line to untimed; recoverable with Undo Step. */
+    private fun clearSelectedLine() {
+        val li = syncSel?.first ?: SyncButtons.lineOf(lines, syncMode, cursor) ?: lines.lastIndex
+        if (li !in lines.indices) return
+        val after = TapSync.clearLineTiming(lines, li)
+        if (after == lines) return
+        history.push(SyncState(lines, cursor))
+        val firstStep = if (syncMode == SyncMode.WORD)
+            TapSync.flatWords(lines).indexOfFirst { it.first == li }
+        else TapSync.lineSteps(lines).indexOf(li)
+        lines = after
+        if (firstStep >= 0) cursor = minOf(cursor, firstStep)
+        syncSel = null
+    }
+
+    private fun clearAllTimings() {
+        val after = TapSync.clearAllTimings(lines)
+        if (after == lines) return
+        history.push(SyncState(lines, cursor))
+        lines = after
+        cursor = 0
+        syncSel = null
+        selectedWord = null
+    }
+
     /** Undo Step: reverts the last sync action (including its cursor move). */
     private fun stepBack() {
         val previous = history.pop()
@@ -953,6 +991,7 @@ class LyricsEditorActivity : BaseComposeActivity() {
     @Composable
     private fun ToolsSheet() {
         var stretchText by remember { mutableStateOf(durationMs.longValue.takeIf { it > 0 }?.toString().orEmpty()) }
+        var confirmClearAll by remember { mutableStateOf(false) }
         ModalBottomSheet(onDismissRequest = { showTools = false }) {
             Column(
                 Modifier.padding(16.dp).verticalScroll(rememberScrollState()),
@@ -1006,6 +1045,21 @@ class LyricsEditorActivity : BaseComposeActivity() {
                 Text(
                     "Copy / paste section timings: long-press a section header in the Sync tab.",
                     style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedButton(
+                    enabled = lines.isNotEmpty(), onClick = { confirmClearAll = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Clear All Timings") }
+                if (confirmClearAll) AlertDialog(
+                    onDismissRequest = { confirmClearAll = false },
+                    title = { Text("Clear all timestamps?") },
+                    text = {
+                        Text("All lines and words will keep their text and structure, but their timings will be reset.")
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { confirmClearAll = false; clearAllTimings() }) { Text("Clear all") }
+                    },
+                    dismissButton = { TextButton(onClick = { confirmClearAll = false }) { Text("Cancel") } }
                 )
                 Spacer(Modifier.height(16.dp))
             }

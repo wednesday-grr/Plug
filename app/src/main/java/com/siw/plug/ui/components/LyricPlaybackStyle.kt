@@ -50,7 +50,7 @@ internal class LyricBackgroundGroups(lines: List<SemanticLyrics.LyricLine>) {
                 owner != null -> false to owner
                 else -> null
             }
-            val start = explicitStart ?: owner?.let { primary[it].start } ?: line.start
+            val start = minOf(explicitStart ?: owner?.let { primary[it].start } ?: line.start, line.start)
             if (key == null) {
                 ungrouped += Group(mutableListOf(line), start, line.end, null)
             } else {
@@ -94,7 +94,8 @@ internal class LyricBackgroundGroups(lines: List<SemanticLyrics.LyricLine>) {
     }
 
     fun visible(line: SemanticLyrics.LyricLine, position: ULong): Boolean =
-        line.speaker?.isBackground != true || position in (ranges[line] ?: line.timeRange)
+        line.speaker?.isBackground != true || position in line.timeRange ||
+            position in (ranges[line] ?: line.timeRange)
 }
 
 internal fun lyricBackgroundVisible(
@@ -118,7 +119,19 @@ internal fun primaryLyricScrollIndex(
             upcoming = index
         }
     }
-    return started ?: upcoming
+    val candidate = started ?: upcoming
+    // A BG line that sings before the next main line starts keeps the view in focus.
+    if (started == null && upcoming != null) {
+        var activeBg: Int? = null
+        lines.forEachIndexed { index, line ->
+            if (line != null && line.speaker?.isBackground == true && !line.isTranslated &&
+                position in line.timeRange &&
+                (activeBg == null || line.start >= lines[activeBg!!]!!.start)
+            ) activeBg = index
+        }
+        if (activeBg != null) return activeBg
+    }
+    return candidate
 }
 
 private fun overlaps(first: SemanticLyrics.LyricLine, second: SemanticLyrics.LyricLine): Boolean =

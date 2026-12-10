@@ -502,6 +502,54 @@ class LyricsEditorTest {
     }
 
     @Test
+    fun parentParagraphEnclosesEarlyAndTrailingBgSpans() {
+        val main = EditorLine(listOf(EditorWord("main", 2000, 3000)))
+        val early = EditorLine(listOf(EditorWord("ooh", 1000, 1800)), background = true)
+        val trailing = EditorLine(listOf(EditorWord("yeah", 3500, 4500)), background = true)
+        val ttml = TtmlWriter.write(listOf(main, early, trailing), SyncMode.WORD)!!
+        assertTrue(ttml.contains("<p begin=\"00:01.000\" end=\"00:04.500\""))
+        assertTrue(ttml.contains("<span ttm:role=\"x-bg\" ttm:agent=\"v1\" begin=\"00:01.000\" end=\"00:01.800\">"))
+        val parsed = parseTtml(null, ttml) as SemanticLyrics.SyncedLyrics
+        val bgs = parsed.text.filter { it.speaker?.isBackground == true }
+        assertEquals(listOf(1000uL, 3500uL), bgs.map { it.start })
+        assertTrue(bgs.all { it.backgroundGroupStart == 2000uL })
+    }
+
+    @Test
+    fun clearLineTimingResetsOnlyTargetLine() {
+        val lines = listOf(
+            EditorLine(listOf(EditorWord("a", 0, 100), EditorWord("b", 100, 200)), begin = 0, end = 200, section = "Verse", agent = 2),
+            EditorLine(listOf(EditorWord("c", 300, 400)), background = true, begin = 300, end = 400)
+        )
+        val out = TapSync.clearLineTiming(lines, 0)
+        assertEquals(listOf("a", "b"), out[0].words.map { it.text })
+        assertTrue(out[0].words.all { it.begin == null && it.end == null })
+        assertNull(out[0].begin)
+        assertNull(out[0].end)
+        assertEquals("Verse", out[0].section)
+        assertEquals(2, out[0].agent)
+        assertEquals(lines[1], out[1])
+    }
+
+    @Test
+    fun clearAllTimingsKeepsStructureAndIsUndoable() {
+        val lines = listOf(
+            EditorLine(listOf(EditorWord("a", 0, 100, spaceAfter = false), EditorWord("b", 100, 200)), begin = 0, end = 200, section = "Chorus", agent = 2),
+            EditorLine(listOf(EditorWord("c", 300, 400)), background = true, begin = 300, end = 400)
+        )
+        val out = TapSync.clearAllTimings(lines)
+        assertTrue(out.all { l -> l.begin == null && l.end == null && l.words.all { it.begin == null && it.end == null } })
+        assertEquals(lines.map { it.text }, out.map { it.text })
+        assertEquals(listOf("Chorus", null), out.map { it.section })
+        assertEquals(listOf(2, 1), out.map { it.agent })
+        assertEquals(listOf(false, true), out.map { it.background })
+        assertFalse(out[0].words[0].spaceAfter)
+        val history = SyncHistory()
+        history.push(SyncState(lines, 1))
+        assertEquals(lines, history.pop()!!.lines)
+    }
+
+    @Test
     fun hyphensStayAttachedToPrecedingPiece() {
         fun seg(s: String) = WordSplitter.segmentWords(WordSplitter.splitWords(s)).map { it.text }
         assertEquals(listOf("24-", "7"), seg("24-7"))
