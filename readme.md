@@ -8,6 +8,11 @@ See [RELEASE_NOTES.md](RELEASE_NOTES.md) for what changed in each release.
 
 ---
 
+## Community & Acknowledgments
+
+• Official Discord Community (Submit & Review .ttml Lyrics): https://discord.gg/C3Mn37vrVq
+• Acknowledgments: Mobile TTML editor workflow inspired by spicylyrics/ttml-tool (AGPL-3.0).
+
 ## AutoMix
 
 AutoMix runs **two Media3 ExoPlayer decks** (ExoPlayer 1.10.1, one `MediaSession`) that decode independently; Android's audio output mixes them. There is no shared master PCM bus or master limiter, except for the stem path (below). Each deck's `AudioProcessor` chain is: optional PCM tap → ReplayGain → AGC → Bass Boost → DJ transition processor (EQ / filter / echo / reverb) → seek declick → Media3 Sonic (speed).
