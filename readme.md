@@ -2,7 +2,7 @@
 
 Plug is a local-first Android music player (a fork of [Gramophone](https://github.com/FoedusProgramme/Gramophone), GPLv3-or-later) focused on smooth transitions, deterministic audio processing and transparent playback diagnostics.
 
-**Current version:** v2.1.1 (`versionCode 25`) · **Minimum Android:** 10 (`minSdk 29`) · **compileSdk:** 37
+**Current version:** v2.1.2 (`versionCode 25`) · **Minimum Android:** 10 (`minSdk 29`) · **compileSdk:** 37
 
 See [RELEASE_NOTES.md](RELEASE_NOTES.md) for what changed in each release.
 
@@ -61,6 +61,12 @@ A live overlay shows outgoing and incoming multi-band waveforms with the colour-
 * **Material You** solid-surface Now Playing design.
 * UI is Views plus Jetpack Compose (Material 3), Coil for artwork, and an Audio Quality Info sheet driven by `TransitionExplanationEngine`.
 * Optional Spicy Lyrics online lookup is disabled by default.
+• 4-Step Synced Lyrics Waterfall: Fetches word-by-word (TTML) and line-by-line (LRC) lyrics automatically in priority order:
+	1. Plug Community Server (with Maker & Uploader attribution)
+	2. Spicy Lyrics Community
+	3. Spicy Lyrics Commercial
+	4. LRCLIB
+• Built-in Native Mobile TTML Editor: Create, edit, segment, and word-sync .ttml karaoke files directly on your phone or tablet—supporting multi-language auto-segmentation, Performer 1 / Performer 2 / BG Lyrics, batch timing tools, live NewLyricsView preview, and one-tap community submission.
 
 ---
 
